@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<?import javafx.scene.canvas.Canvas?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.text.Text?>
+
+<BorderPane xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1" 
+            fx:controller="com.visualizer.controllers.MainController"
+            styleClass="main-container">
+    
+    <top>
+        <HBox spacing="20" alignment="CENTER" styleClass="toolbar">
+            <padding><Insets top="15" right="20" bottom="15" left="20"/></padding>
+            
+            <VBox alignment="CENTER_LEFT">
+                <Label text="Pathfinding Visualizer" styleClass="title-label"/>
+                <Label text="University DSA Project" styleClass="subtitle-label"/>
+            </VBox>
+            
+            <Separator orientation="VERTICAL" />
+            
+            <HBox spacing="10" alignment="CENTER">
+                <Label text="Algorithm:" styleClass="control-label"/>
+                <ComboBox fx:id="algorithmSelector" prefWidth="150" styleClass="modern-combo"/>
+            </HBox>
+            
+            <HBox spacing="10" alignment="CENTER">
+                <Label text="Speed:" styleClass="control-label"/>
+                <ComboBox fx:id="speedSelector" prefWidth="100" styleClass="modern-combo"/>
+            </HBox>
+            
+            <Region HBox.hgrow="ALWAYS" />
+            
+            <HBox spacing="10" alignment="CENTER">
+                <Button text="Generate Maze" onAction="#generateMaze" styleClass="button-secondary"/>
+                <Button text="Clear Grid" onAction="#clearGrid" styleClass="button-secondary"/>
+                <Button text="Visualize!" onAction="#startAlgorithm" styleClass="button-primary"/>
+            </HBox>
+        </HBox>
+    </top>
+
+    <center>
+        <StackPane styleClass="canvas-container">
+            <Canvas fx:id="gridCanvas" width="1000" height="600" />
+        </StackPane>
+    </center>
+
+    <right>
+        <VBox spacing="20" styleClass="sidebar">
+            <padding><Insets top="20" right="20" bottom="20" left="20"/></padding>
+            
+            <VBox spacing="10" styleClass="stats-card">
+                <Label text="STATISTICS" styleClass="stats-header"/>
+                <Separator />
+                <GridPane hgap="10" vgap="15">
+                    <Label text="Nodes Visited:" GridPane.rowIndex="0" GridPane.columnIndex="0" styleClass="stat-label"/>
+                    <Label fx:id="visitedLabel" text="0" GridPane.rowIndex="0" GridPane.columnIndex="1" styleClass="stat-value"/>
+                    
+                    <Label text="Path Length:" GridPane.rowIndex="1" GridPane.columnIndex="0" styleClass="stat-label"/>
+                    <Label fx:id="pathLengthLabel" text="0" GridPane.rowIndex="1" GridPane.columnIndex="1" styleClass="stat-value"/>
+                    
+                    <Label text="Exec Time:" GridPane.rowIndex="2" GridPane.columnIndex="0" styleClass="stat-label"/>
+                    <Label fx:id="timeLabel" text="0 ms" GridPane.rowIndex="2" GridPane.columnIndex="1" styleClass="stat-value"/>
+                </GridPane>
+            </VBox>
+            
+            <VBox spacing="10" styleClass="legend-card">
+                <Label text="LEGEND" styleClass="stats-header"/>
+                <Separator />
+                <HBox spacing="10" alignment="CENTER_LEFT">
+                    <Region style="-fx-background-color: #22c55e; -fx-min-width: 15; -fx-min-height: 15; -fx-background-radius: 3;"/>
+                    <Label text="Start Node" styleClass="legend-text"/>
+                </HBox>
+                <HBox spacing="10" alignment="CENTER_LEFT">
+                    <Region style="-fx-background-color: #ef4444; -fx-min-width: 15; -fx-min-height: 15; -fx-background-radius: 3;"/>
+                    <Label text="End Node" styleClass="legend-text"/>
+                </HBox>
+                <HBox spacing="10" alignment="CENTER_LEFT">
+                    <Region style="-fx-background-color: #38bdf8; -fx-min-width: 15; -fx-min-height: 15; -fx-background-radius: 3;"/>
+                    <Label text="Visited" styleClass="legend-text"/>
+                </HBox>
+                <HBox spacing="10" alignment="CENTER_LEFT">
+                    <Region style="-fx-background-color: #f59e0b; -fx-min-width: 15; -fx-min-height: 15; -fx-background-radius: 3;"/>
+                    <Label text="Shortest Path" styleClass="legend-text"/>
+                </HBox>
+                <HBox spacing="10" alignment="CENTER_LEFT">
+                    <Region style="-fx-background-color: #020617; -fx-min-width: 15; -fx-min-height: 15; -fx-background-radius: 3;"/>
+                    <Label text="Wall" styleClass="legend-text"/>
+                </HBox>
+            </VBox>
+            
+            <Region VBox.vgrow="ALWAYS" />
+            
+            <VBox alignment="CENTER">
+                <Label text="Left Click: Draw Wall" styleClass="hint-text"/>
+                <Label text="Right Click: Erase Wall" styleClass="hint-text"/>
+            </VBox>
+        </VBox>
+    </right>
+
+</BorderPane>
