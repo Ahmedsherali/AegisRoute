@@ -6,10 +6,9 @@ Course        : CSC262 Artificial Intelligence Lab (COMSATS Lahore)
 Group Leader  : [Leader Name] | SP25-BCS-009
 Member 2      : [Member 2 Name | Reg No]
 Member 3      : [Member 3 Name | Reg No]
-Phase         : Phase 2 — Weighted Terrains, BFS / DFS / IDS / UCS / A* Search
-                Engine, Animated Visualization & Live Metrics Panel
-                (builds on Phase 1: Core Grid, Recursive Backtracking Maze,
-                Dark "Midnight" Tkinter GUI)
+Phase         : Phase 3 — CSP Constraint Validator (Hazard Exclusion, Mandatory
+                Medkit Pickup, Battery Budget) & Forward-Chaining Rule-Based
+                Expert System (builds on Phase 1 & Phase 2)
 ================================================================================
 """
 
@@ -57,6 +56,7 @@ MIN_TERRAIN_COST: int = min(TERRAIN_COSTS.values())
 MODE_WALL: str = "WALL"
 MODE_START: str = "START"
 MODE_GOAL: str = "GOAL"
+MODE_MEDKIT: str = "MEDKIT"
 MODE_ROAD: str = "ROAD"
 MODE_RUBBLE: str = "RUBBLE"
 MODE_FLOOD: str = "FLOOD"
@@ -65,6 +65,7 @@ MODE_LABELS: Dict[str, str] = {
     MODE_WALL: "Fire / Collapsed Wall (Blocked)",
     MODE_START: "Move Start (Rescue)",
     MODE_GOAL: "Move Goal (Hospital)",
+    MODE_MEDKIT: "Place / Toggle Medkit Depot",
     MODE_ROAD: "Paint Clear Road (Cost 1)",
     MODE_RUBBLE: "Paint Rubble / Traffic (Cost 4)",
     MODE_FLOOD: "Paint Flooded Street (Cost 8)",
@@ -74,6 +75,7 @@ MODE_BUTTON_TEXT: Dict[str, str] = {
     MODE_WALL: "Fire / Wall  [1]",
     MODE_START: "Move Start  [2]",
     MODE_GOAL: "Move Goal  [3]",
+    MODE_MEDKIT: "Medkit Depot [7]",
     MODE_ROAD: "Clear Road  [4]",
     MODE_RUBBLE: "Rubble (4)  [5]",
     MODE_FLOOD: "Flood (8)  [6]",
@@ -86,6 +88,7 @@ MODE_ORDER: List[str] = [
     MODE_ROAD,
     MODE_RUBBLE,
     MODE_FLOOD,
+    MODE_MEDKIT,
 ]
 
 MODE_TO_TERRAIN: Dict[str, str] = {
@@ -101,7 +104,15 @@ KEY_TO_MODE: Dict[str, str] = {
     "4": MODE_ROAD,
     "5": MODE_RUBBLE,
     "6": MODE_FLOOD,
+    "7": MODE_MEDKIT,
 }
+
+DEFAULT_BATTERY_BUDGET: int = 100
+MIN_BATTERY_BUDGET: int = 10
+MAX_BATTERY_BUDGET: int = 300
+
+CSP_STATUS_PASS: str = "PASS"
+CSP_STATUS_FAIL: str = "FAIL"
 
 ALGORITHM_BFS: str = "BFS"
 ALGORITHM_DFS: str = "DFS"
@@ -168,6 +179,8 @@ class MidnightTheme:
     CELL_WALL_OUTLINE = "#1e293b"
     CELL_START = "#22c55e"
     CELL_GOAL = "#ef4444"
+    CELL_MEDKIT = "#d946ef"
+    CELL_MEDKIT_OUTLINE = "#f0abfc"
     CELL_VISITED = "#7c3aed"
     CELL_FRONTIER = "#2dd4bf"
     CELL_PATH = "#facc15"
@@ -207,7 +220,7 @@ class Cell:
     # Inputs       : row, col (grid position) and terrain (road, rubble or flood).
     # Returns      : Nothing (it fills in the new Cell object).
     # Steps        : 1) Save row and column. 2) Save terrain and look up its cost.
-    #                3) Set wall/start/goal/visited/path/frontier flags to False.
+    #                3) Set wall/start/goal/medkit/visited/path/frontier flags to False.
     #                4) Set the search scores to their starting values.
     def __init__(self, row: int, col: int, terrain: str = TERRAIN_ROAD) -> None:
         self.row: int = row
@@ -219,6 +232,7 @@ class Cell:
         self.is_wall: bool = False
         self.is_start: bool = False
         self.is_goal: bool = False
+        self.is_medkit: bool = False
         self.is_visited: bool = False
         self.is_path: bool = False
         self.is_frontier: bool = False
@@ -279,13 +293,14 @@ class Cell:
     # What it does : Turns the cell back into a plain Clear Road cell.
     # Inputs       : None.
     # Returns      : Nothing (updates the cell).
-    # Steps        : 1) Clear search marks. 2) Remove wall, start and goal flags.
-    #                3) Set the terrain back to road with cost 1.
+    # Steps        : 1) Clear search marks. 2) Remove wall, start, goal and
+    #                medkit flags. 3) Set the terrain back to road with cost 1.
     def full_reset(self) -> None:
         self.reset()
         self.is_wall = False
         self.is_start = False
         self.is_goal = False
+        self.is_medkit = False
         self.terrain = TERRAIN_ROAD
         self.cost = TERRAIN_COSTS[TERRAIN_ROAD]
 
@@ -322,7 +337,8 @@ class Cell:
     def __repr__(self) -> str:
         return (
             f"Cell(row={self.row}, col={self.col}, terrain={self.terrain!r}, "
-            f"wall={self.is_wall}, start={self.is_start}, goal={self.is_goal})"
+            f"wall={self.is_wall}, start={self.is_start}, goal={self.is_goal}, "
+            f"medkit={self.is_medkit})"
         )
 
 
@@ -337,7 +353,7 @@ class GridModel:
     # Returns      : Nothing (fills in the new GridModel).
     # Steps        : 1) Reject grids smaller than 3x3. 2) Create every Cell.
     #                3) Compute default Start (left side) and Goal (right side).
-    #                4) Mark those two cells as Start and Goal.
+    #                4) Leave Medkit Depot unplaced (None) and mark Start and Goal.
     def __init__(self, rows: int = DEFAULT_ROWS, cols: int = DEFAULT_COLS) -> None:
         if rows < 3 or cols < 3:
             raise ValueError("Grid dimensions must be at least 3x3.")
@@ -351,6 +367,7 @@ class GridModel:
         self._default_goal: Tuple[int, int] = (rows // 2, (3 * cols) // 4)
         self.start_pos: Tuple[int, int] = self._default_start
         self.goal_pos: Tuple[int, int] = self._default_goal
+        self.medkit_pos: Optional[Tuple[int, int]] = None
         self._apply_endpoints(self.start_pos, self.goal_pos)
 
     # What it does : Gives the cell where the rescue vehicle starts.
@@ -369,6 +386,18 @@ class GridModel:
     @property
     def goal_cell(self) -> Cell:
         r, c = self.goal_pos
+        return self.grid[r][c]
+
+    # What it does : Gives the Medkit Depot cell if one is placed on the grid.
+    # Inputs       : None.
+    # Returns      : The Medkit Cell object, or None when no Medkit is placed.
+    # Steps        : 1) Return None if medkit_pos is None. 2) Otherwise return
+    #                the cell at medkit_pos.
+    @property
+    def medkit_cell(self) -> Optional[Cell]:
+        if self.medkit_pos is None:
+            return None
+        r, c = self.medkit_pos
         return self.grid[r][c]
 
     # What it does : Checks that a position lies inside the grid.
@@ -419,13 +448,15 @@ class GridModel:
     # What it does : Moves the Start to a new cell.
     # Inputs       : row and col of the new Start.
     # Returns      : True if the Start moved, False if the move was not allowed.
-    # Steps        : 1) Reject outside cells, the Goal cell and the current Start.
-    #                2) Remove the flag from the old Start cell.
+    # Steps        : 1) Reject outside cells, the Goal cell, the Medkit cell and
+    #                the current Start. 2) Remove the flag from the old Start cell.
     #                3) Flag the new cell as Start and make sure it is not a wall.
     def set_start(self, row: int, col: int) -> bool:
         if not self.in_bounds(row, col):
             return False
         if (row, col) == self.goal_pos or (row, col) == self.start_pos:
+            return False
+        if (row, col) == self.medkit_pos:
             return False
 
         old_r, old_c = self.start_pos
@@ -440,13 +471,15 @@ class GridModel:
     # What it does : Moves the Goal (hospital) to a new cell.
     # Inputs       : row and col of the new Goal.
     # Returns      : True if the Goal moved, False if the move was not allowed.
-    # Steps        : 1) Reject outside cells, the Start cell and the current Goal.
-    #                2) Remove the flag from the old Goal cell.
+    # Steps        : 1) Reject outside cells, the Start cell, the Medkit cell and
+    #                the current Goal. 2) Remove the flag from the old Goal cell.
     #                3) Flag the new cell as Goal and make sure it is not a wall.
     def set_goal(self, row: int, col: int) -> bool:
         if not self.in_bounds(row, col):
             return False
         if (row, col) == self.start_pos or (row, col) == self.goal_pos:
+            return False
+        if (row, col) == self.medkit_pos:
             return False
 
         old_r, old_c = self.goal_pos
@@ -458,15 +491,60 @@ class GridModel:
         self.goal_pos = (row, col)
         return True
 
+    # What it does : Places or moves the single Medkit Depot to a valid cell.
+    # Inputs       : row and col where the Medkit Depot should be placed.
+    # Returns      : True if placed or moved, False if blocked or unchanged.
+    # Steps        : 1) Reject outside, Start, Goal, Wall, or already-Medkit cells.
+    #                2) Clear the Medkit flag from the old position if one exists.
+    #                3) Set is_medkit on the new cell and save medkit_pos.
+    def set_medkit(self, row: int, col: int) -> bool:
+        cell = self.get_cell(row, col)
+        if cell is None or cell.is_start or cell.is_goal or cell.is_wall:
+            return False
+        if self.medkit_pos == (row, col):
+            return False
+
+        if self.medkit_pos is not None:
+            old_r, old_c = self.medkit_pos
+            self.grid[old_r][old_c].is_medkit = False
+
+        cell.is_medkit = True
+        self.medkit_pos = (row, col)
+        return True
+
+    # What it does : Removes the Medkit Depot from the grid if one is placed.
+    # Inputs       : None.
+    # Returns      : True if a Medkit Depot was removed, False if none existed.
+    # Steps        : 1) Return False if medkit_pos is None. 2) Turn off is_medkit
+    #                on that cell and set medkit_pos back to None.
+    def clear_medkit(self) -> bool:
+        if self.medkit_pos is None:
+            return False
+        old_r, old_c = self.medkit_pos
+        self.grid[old_r][old_c].is_medkit = False
+        self.medkit_pos = None
+        return True
+
+    # What it does : Toggles the Medkit Depot on (row, col): removes it if clicked
+    #                again, or places/moves it to that cell otherwise.
+    # Inputs       : row and col of the clicked cell.
+    # Returns      : True if the Medkit state changed, False otherwise.
+    # Steps        : 1) If (row, col) already holds the Medkit, clear it.
+    #                2) Otherwise place or move the Medkit to (row, col).
+    def toggle_medkit(self, row: int, col: int) -> bool:
+        if self.medkit_pos == (row, col):
+            return self.clear_medkit()
+        return self.set_medkit(row, col)
+
     # What it does : Draws or erases a wall (fire / collapsed wall) on one cell.
     # Inputs       : row, col, and is_wall (True to draw, False to erase).
     # Returns      : True if the cell changed, False otherwise.
-    # Steps        : 1) Find the cell and refuse Start/Goal/outside cells.
+    # Steps        : 1) Find the cell and refuse Start/Goal/Medkit/outside cells.
     #                2) Do nothing if the wall state is already what we want.
     #                3) Otherwise set the wall flag.
     def set_wall(self, row: int, col: int, is_wall: bool) -> bool:
         cell = self.get_cell(row, col)
-        if cell is None or cell.is_start or cell.is_goal:
+        if cell is None or cell.is_start or cell.is_goal or cell.is_medkit:
             return False
         if cell.is_wall == is_wall:
             return False
@@ -489,18 +567,22 @@ class GridModel:
         cell.set_terrain(terrain)
         return True
 
-    # What it does : Erases a cell back to a plain Clear Road (no wall, cost 1).
+    # What it does : Erases a cell back to a plain Clear Road (no wall, no medkit, cost 1).
     # Inputs       : row and col.
     # Returns      : True if the cell changed, False otherwise.
     # Steps        : 1) Find the cell and refuse Start/Goal/outside cells.
-    #                2) Do nothing if it is already a clear road.
-    #                3) Remove the wall and set terrain to road.
+    #                2) Do nothing if it is already a plain clear road.
+    #                3) If it had the Medkit, clear medkit_pos and is_medkit.
+    #                4) Remove the wall and set terrain to road.
     def erase_cell(self, row: int, col: int) -> bool:
         cell = self.get_cell(row, col)
         if cell is None or cell.is_start or cell.is_goal:
             return False
-        if not cell.is_wall and cell.terrain == TERRAIN_ROAD:
+        if not cell.is_wall and not cell.is_medkit and cell.terrain == TERRAIN_ROAD:
             return False
+        if cell.is_medkit:
+            cell.is_medkit = False
+            self.medkit_pos = None
         cell.is_wall = False
         cell.set_terrain(TERRAIN_ROAD)
         return True
@@ -546,14 +628,16 @@ class GridModel:
                 cell.reset()
                 cell.is_wall = False
 
-    # What it does : Resets the whole grid and puts Start/Goal back to default.
+    # What it does : Resets the whole grid, clears Medkit and restores default endpoints.
     # Inputs       : None.
     # Returns      : Nothing (updates cells).
-    # Steps        : 1) Fully reset every cell. 2) Re-apply the default endpoints.
+    # Steps        : 1) Fully reset every cell. 2) Set medkit_pos to None.
+    #                3) Re-apply the default Start and Goal endpoints.
     def full_reset(self) -> None:
         for row in self.grid:
             for cell in row:
                 cell.full_reset()
+        self.medkit_pos = None
         self._apply_endpoints(self._default_start, self._default_goal)
 
     # What it does : Counts wall / fire cells.
@@ -620,7 +704,7 @@ class MazeGenerator:
     # Returns      : Nothing (walls and terrain are changed in place).
     # Steps        : 1) Clear search marks. 2) Fill the whole grid with walls
     #                on plain road terrain. 3) Carve corridors starting at (1, 1).
-    #                4) Make Start and Goal open and connect both to the maze.
+    #                4) Make Start, Goal and any Medkit open and connect them.
     def generate_recursive_backtracking(self, grid_model: GridModel) -> None:
         grid_model.reset_search_state()
         for row in grid_model.grid:
@@ -637,6 +721,11 @@ class MazeGenerator:
 
         self._ensure_connected_to_maze(grid_model, start_cell)
         self._ensure_connected_to_maze(grid_model, goal_cell)
+
+        medkit_cell = grid_model.medkit_cell
+        if medkit_cell is not None:
+            medkit_cell.is_wall = False
+            self._ensure_connected_to_maze(grid_model, medkit_cell)
 
     # What it does : Carves maze corridors with an explicit stack (no recursion).
     # Inputs       : grid_model, and the starting row/col to carve from.
@@ -798,11 +887,11 @@ class WeightedScenarioGenerator:
                 continue
             self._paint_rectangle(grid_model, row, middle_col - 1, 1, 4, TERRAIN_FLOOD)
 
-    # What it does : Paints one rectangle of terrain, skipping walls and endpoints.
+    # What it does : Paints one rectangle of terrain, skipping walls and key markers.
     # Inputs       : grid_model, top-left row/col, height, width and terrain name.
     # Returns      : Nothing (terrain is changed in place).
     # Steps        : 1) Loop over every cell in the rectangle. 2) Skip cells that
-    #                are outside the grid, walls, Start or Goal. 3) Set terrain.
+    #                are outside the grid, walls, Start, Goal or Medkit. 3) Set terrain.
     def _paint_rectangle(
         self,
         grid_model: GridModel,
@@ -815,7 +904,7 @@ class WeightedScenarioGenerator:
         for row in range(top, top + height):
             for col in range(left, left + width):
                 cell = grid_model.get_cell(row, col)
-                if cell is None or cell.is_wall or cell.is_start or cell.is_goal:
+                if cell is None or cell.is_wall or cell.is_start or cell.is_goal or cell.is_medkit:
                     continue
                 cell.set_terrain(terrain)
 
@@ -887,43 +976,56 @@ class SearchEngine:
     def __init__(self, grid_model: GridModel) -> None:
         self.grid_model: GridModel = grid_model
 
-    # What it does : Runs one algorithm from the grid's Start to its Goal.
+    # What it does : Runs one algorithm from Start to Goal (custom or grid default).
     # Inputs       : algorithm ("BFS","DFS","IDS","UCS","A*"), heuristic_name
     #                ("Manhattan" or "Euclidean", used by A* only), allow_diagonal
-    #                (True for 8-way movement) and max_depth (IDS safeguard).
+    #                (True for 8-way movement), max_depth (IDS safeguard),
+    #                start_pos, goal_pos (optional overrides) and safe_buffer
+    #                (True to avoid cells orthogonally next to walls/fire).
     # Returns      : A SearchResult filled with path, metrics and status.
-    # Steps        : 1) Note the start time. 2) Call the matching algorithm method.
-    #                3) Store the elapsed time in milliseconds in the result.
+    # Steps        : 1) Note the start time and pick default endpoints if omitted.
+    #                2) Call the matching algorithm method. 3) Store elapsed ms.
     def run(
         self,
         algorithm: str,
         heuristic_name: str = HEURISTIC_MANHATTAN,
         allow_diagonal: bool = False,
         max_depth: Optional[int] = None,
+        start_pos: Optional[Tuple[int, int]] = None,
+        goal_pos: Optional[Tuple[int, int]] = None,
+        safe_buffer: bool = False,
     ) -> SearchResult:
         if algorithm not in ALGORITHM_NAMES:
             raise ValueError(f"Unknown algorithm: {algorithm!r}")
         if max_depth is None:
             max_depth = self.grid_model.rows * self.grid_model.cols
 
+        active_start = start_pos if start_pos is not None else self.grid_model.start_pos
+        active_goal = goal_pos if goal_pos is not None else self.grid_model.goal_pos
+
         started_at = time.perf_counter()
         if algorithm == ALGORITHM_BFS:
-            result = self._search_bfs(allow_diagonal)
+            result = self._search_bfs(active_start, active_goal, allow_diagonal, safe_buffer)
         elif algorithm == ALGORITHM_DFS:
-            result = self._search_dfs(allow_diagonal)
+            result = self._search_dfs(active_start, active_goal, allow_diagonal, safe_buffer)
         elif algorithm == ALGORITHM_IDS:
-            result = self._search_ids(allow_diagonal, max_depth)
+            result = self._search_ids(
+                active_start, active_goal, allow_diagonal, max_depth, safe_buffer
+            )
         elif algorithm == ALGORITHM_UCS:
-            result = self._search_ucs(allow_diagonal)
+            result = self._search_ucs(active_start, active_goal, allow_diagonal, safe_buffer)
         else:
-            result = self._search_astar(heuristic_name, allow_diagonal)
+            result = self._search_astar(
+                active_start, active_goal, heuristic_name, allow_diagonal, safe_buffer
+            )
         result.runtime_ms = (time.perf_counter() - started_at) * 1000.0
         return result
 
-    # What it does : Estimates the cheapest remaining cost from a cell to the Goal.
-    # Inputs       : position (row, col), heuristic_name and allow_diagonal.
+    # What it does : Estimates the cheapest remaining cost from a cell to a target.
+    # Inputs       : position (row, col), heuristic_name, allow_diagonal and
+    #                optional goal_pos (defaults to the grid Goal).
     # Returns      : A float that never overestimates the true remaining cost.
-    # Steps        : 1) Measure the row gap and column gap to the Goal.
+    # Steps        : 1) Measure the row gap and column gap to the target.
     #                2) Euclidean: straight-line distance times the cheapest
     #                terrain cost. 3) Manhattan: (row gap + col gap) times the
     #                cheapest terrain cost; with diagonals it is multiplied by
@@ -934,8 +1036,10 @@ class SearchEngine:
         position: Tuple[int, int],
         heuristic_name: str,
         allow_diagonal: bool,
+        goal_pos: Optional[Tuple[int, int]] = None,
     ) -> float:
-        goal_row, goal_col = self.grid_model.goal_pos
+        target = goal_pos if goal_pos is not None else self.grid_model.goal_pos
+        goal_row, goal_col = target
         row_gap = abs(position[0] - goal_row)
         col_gap = abs(position[1] - goal_col)
 
@@ -947,25 +1051,64 @@ class SearchEngine:
             return manhattan_distance * (DIAGONAL_COST_FACTOR / 2.0)
         return float(manhattan_distance)
 
-    # What it does : Checks whether a grid position can be driven through.
+    # What it does : Checks whether a cell has a wall / fire cell right next to it.
+    # Inputs       : row and col of the cell to test.
+    # Returns      : True if any cardinal neighbor (N, S, E, W) is a wall.
+    # Steps        : 1) Check all 4 cardinal neighbors. 2) Return True if any
+    #                neighbor is inside the grid and is a wall.
+    def _is_adjacent_to_wall(self, row: int, col: int) -> bool:
+        for row_step, col_step in CARDINAL_DIRECTIONS:
+            nbr_row = row + row_step
+            nbr_col = col + col_step
+            if self.grid_model.in_bounds(nbr_row, nbr_col):
+                if self.grid_model.grid[nbr_row][nbr_col].is_wall:
+                    return True
+        return False
+
+    # What it does : Checks whether a cell is inside the grid and not a wall.
     # Inputs       : row and col.
-    # Returns      : True if inside the grid and not a wall / fire cell.
-    # Steps        : 1) Get the cell. 2) Return False if outside or a wall.
-    def _is_open(self, row: int, col: int) -> bool:
+    # Returns      : True if passable (ignores the safe buffer rule).
+    # Steps        : 1) Look up the cell. 2) Return False if outside or a wall.
+    def _is_unblocked_cell(self, row: int, col: int) -> bool:
         cell = self.grid_model.get_cell(row, col)
         if cell is None:
             return False
         return not cell.is_wall
 
+    # What it does : Checks whether a grid position can be entered during search.
+    # Inputs       : row, col, safe_buffer flag, and allowed_positions (endpoints
+    #                that may be visited even if next to a wall).
+    # Returns      : True if open and allowed by the hazard buffer rule.
+    # Steps        : 1) Reject outside or wall cells. 2) If safe_buffer is True
+    #                and the cell is not an endpoint, reject cells next to a wall.
+    def _is_open(
+        self,
+        row: int,
+        col: int,
+        safe_buffer: bool = False,
+        allowed_positions: Tuple[Tuple[int, int], ...] = (),
+    ) -> bool:
+        if not self._is_unblocked_cell(row, col):
+            return False
+        if safe_buffer and (row, col) not in allowed_positions:
+            if self._is_adjacent_to_wall(row, col):
+                return False
+        return True
+
     # What it does : Lists every legal move from a position with its step cost.
-    # Inputs       : position (row, col) and allow_diagonal.
+    # Inputs       : position (row, col), allow_diagonal, safe_buffer flag and
+    #                allowed_positions (endpoints exempt from the buffer check).
     # Returns      : A list of (next_position, step_cost) pairs.
     # Steps        : 1) Try the 4 cardinal moves; the step cost is the terrain
     #                cost of the cell we enter. 2) If diagonals are allowed, try
     #                the 4 diagonal moves; they cost terrain cost times sqrt(2),
     #                and are refused when either side cell is a wall (no corner cutting).
     def _get_moves(
-        self, position: Tuple[int, int], allow_diagonal: bool
+        self,
+        position: Tuple[int, int],
+        allow_diagonal: bool,
+        safe_buffer: bool = False,
+        allowed_positions: Tuple[Tuple[int, int], ...] = (),
     ) -> List[Tuple[Tuple[int, int], float]]:
         row, col = position
         moves: List[Tuple[Tuple[int, int], float]] = []
@@ -973,7 +1116,7 @@ class SearchEngine:
         for row_step, col_step in CARDINAL_DIRECTIONS:
             new_row = row + row_step
             new_col = col + col_step
-            if self._is_open(new_row, new_col):
+            if self._is_open(new_row, new_col, safe_buffer, allowed_positions):
                 step_cost = float(self.grid_model.grid[new_row][new_col].cost)
                 moves.append(((new_row, new_col), step_cost))
 
@@ -981,9 +1124,9 @@ class SearchEngine:
             for row_step, col_step in DIAGONAL_DIRECTIONS:
                 new_row = row + row_step
                 new_col = col + col_step
-                target_open = self._is_open(new_row, new_col)
-                side_one_open = self._is_open(row + row_step, col)
-                side_two_open = self._is_open(row, col + col_step)
+                target_open = self._is_open(new_row, new_col, safe_buffer, allowed_positions)
+                side_one_open = self._is_unblocked_cell(row + row_step, col)
+                side_two_open = self._is_unblocked_cell(row, col + col_step)
                 if target_open and side_one_open and side_two_open:
                     step_cost = self.grid_model.grid[new_row][new_col].cost * DIAGONAL_COST_FACTOR
                     moves.append(((new_row, new_col), step_cost))
@@ -1075,15 +1218,20 @@ class SearchEngine:
     # What it does : Breadth-First Search. Uses a FIFO queue and treats every step
     #                as 1, ignoring terrain cost, so it finds the fewest-steps
     #                route (which can be expensive on rubble / flood).
-    # Inputs       : allow_diagonal.
+    # Inputs       : start_position, goal_position, allow_diagonal and safe_buffer.
     # Returns      : A SearchResult.
     # Steps        : 1) Put the start in a queue. 2) Take the oldest node, record
     #                it as explored, stop if it is the goal. 3) Add every unseen
     #                neighbor to the back of the queue. 4) Track the biggest queue
     #                size. 5) If the queue empties, there is no path.
-    def _search_bfs(self, allow_diagonal: bool) -> SearchResult:
-        start_position = self.grid_model.start_pos
-        goal_position = self.grid_model.goal_pos
+    def _search_bfs(
+        self,
+        start_position: Tuple[int, int],
+        goal_position: Tuple[int, int],
+        allow_diagonal: bool,
+        safe_buffer: bool = False,
+    ) -> SearchResult:
+        allowed_positions = (start_position, goal_position)
 
         queue: deque = deque()
         queue.append(SearchNode(start_position, None, 0.0, 0))
@@ -1105,7 +1253,9 @@ class SearchEngine:
                     len(visited_order), peak_frontier_size,
                 )
 
-            for next_position, step_cost in self._get_moves(node.position, allow_diagonal):
+            for next_position, step_cost in self._get_moves(
+                node.position, allow_diagonal, safe_buffer, allowed_positions
+            ):
                 if next_position not in discovered:
                     discovered.add(next_position)
                     queue.append(
@@ -1123,15 +1273,20 @@ class SearchEngine:
 
     # What it does : Depth-First Search. Uses an explicit LIFO stack, so it dives
     #                deep first and usually returns a long, non-optimal route.
-    # Inputs       : allow_diagonal.
+    # Inputs       : start_position, goal_position, allow_diagonal and safe_buffer.
     # Returns      : A SearchResult.
     # Steps        : 1) Put the start on a stack. 2) Pop the newest node and skip
     #                it if already explored. 3) Record it, stop if it is the goal.
     #                4) Push all unexplored neighbors on top of the stack.
     #                5) Track the biggest stack size. 6) Empty stack means no path.
-    def _search_dfs(self, allow_diagonal: bool) -> SearchResult:
-        start_position = self.grid_model.start_pos
-        goal_position = self.grid_model.goal_pos
+    def _search_dfs(
+        self,
+        start_position: Tuple[int, int],
+        goal_position: Tuple[int, int],
+        allow_diagonal: bool,
+        safe_buffer: bool = False,
+    ) -> SearchResult:
+        allowed_positions = (start_position, goal_position)
 
         stack: List[SearchNode] = [SearchNode(start_position, None, 0.0, 0)]
         explored = set()
@@ -1155,7 +1310,9 @@ class SearchEngine:
                     len(visited_order), peak_frontier_size,
                 )
 
-            moves = self._get_moves(node.position, allow_diagonal)
+            moves = self._get_moves(
+                node.position, allow_diagonal, safe_buffer, allowed_positions
+            )
             for next_position, step_cost in reversed(moves):
                 if next_position not in explored:
                     stack.append(
@@ -1174,7 +1331,8 @@ class SearchEngine:
     # What it does : Iterative Deepening Search. Repeats a depth-limited DFS with
     #                limit 0, 1, 2, ... so it finds the fewest-steps route using
     #                little memory, but ignores terrain cost.
-    # Inputs       : allow_diagonal, and max_depth (safeguard that stops the loop).
+    # Inputs       : start_position, goal_position, allow_diagonal, max_depth
+    #                (safeguard that stops the loop) and safe_buffer.
     # Returns      : A SearchResult. nodes_explored counts expansions over ALL
     #                passes; visited_order holds only the last pass (what is animated).
     # Steps        : 1) Start with depth limit 0. 2) Run one depth-limited pass.
@@ -1182,14 +1340,23 @@ class SearchEngine:
     #                cut off by the limit, nothing deeper exists, so report No Path.
     #                5) Otherwise raise the limit by 1 and repeat. 6) If the
     #                limit passes max_depth, report a Depth Cutoff failure.
-    def _search_ids(self, allow_diagonal: bool, max_depth: int) -> SearchResult:
+    def _search_ids(
+        self,
+        start_position: Tuple[int, int],
+        goal_position: Tuple[int, int],
+        allow_diagonal: bool,
+        max_depth: int,
+        safe_buffer: bool = False,
+    ) -> SearchResult:
         total_expanded = 0
         peak_frontier_size = 1
         depth_limit = 0
         last_outcome = DepthLimitedOutcome()
 
         while depth_limit <= max_depth:
-            outcome = self._depth_limited_search(depth_limit, allow_diagonal)
+            outcome = self._depth_limited_search(
+                start_position, goal_position, depth_limit, allow_diagonal, safe_buffer
+            )
             last_outcome = outcome
             total_expanded += outcome.expanded_count
             if outcome.peak_frontier_size > peak_frontier_size:
@@ -1214,7 +1381,8 @@ class SearchEngine:
         )
 
     # What it does : One depth-limited DFS pass used by IDS.
-    # Inputs       : depth_limit (deepest step count allowed) and allow_diagonal.
+    # Inputs       : start_position, goal_position, depth_limit (deepest step
+    #                count allowed), allow_diagonal and safe_buffer.
     # Returns      : A DepthLimitedOutcome (goal node or None, order explored,
     #                counts, and whether the limit cut off any unexplored cell).
     # Steps        : 1) Use an explicit stack. 2) A cell is expanded again only
@@ -1223,10 +1391,14 @@ class SearchEngine:
     #                4) After the pass, look for limit-depth cells that still have
     #                unseen neighbors; if any exist the limit really cut something off.
     def _depth_limited_search(
-        self, depth_limit: int, allow_diagonal: bool
+        self,
+        start_position: Tuple[int, int],
+        goal_position: Tuple[int, int],
+        depth_limit: int,
+        allow_diagonal: bool,
+        safe_buffer: bool = False,
     ) -> DepthLimitedOutcome:
-        start_position = self.grid_model.start_pos
-        goal_position = self.grid_model.goal_pos
+        allowed_positions = (start_position, goal_position)
 
         outcome = DepthLimitedOutcome()
         outcome.peak_frontier_size = 1
@@ -1252,7 +1424,9 @@ class SearchEngine:
             if node.depth >= depth_limit:
                 continue
 
-            moves = self._get_moves(node.position, allow_diagonal)
+            moves = self._get_moves(
+                node.position, allow_diagonal, safe_buffer, allowed_positions
+            )
             for next_position, step_cost in reversed(moves):
                 known_next_depth = shallowest_depth.get(next_position)
                 if known_next_depth is None or known_next_depth > node.depth + 1:
@@ -1266,7 +1440,9 @@ class SearchEngine:
 
         for position, depth in shallowest_depth.items():
             if depth == depth_limit:
-                for next_position, step_cost in self._get_moves(position, allow_diagonal):
+                for next_position, step_cost in self._get_moves(
+                    position, allow_diagonal, safe_buffer, allowed_positions
+                ):
                     if next_position not in shallowest_depth:
                         outcome.cutoff_occurred = True
                         return outcome
@@ -1274,16 +1450,21 @@ class SearchEngine:
 
     # What it does : Uniform Cost Search. Always expands the cheapest node so far
     #                (smallest g), so it returns the minimum-cost route.
-    # Inputs       : allow_diagonal.
+    # Inputs       : start_position, goal_position, allow_diagonal and safe_buffer.
     # Returns      : A SearchResult.
     # Steps        : 1) Put the start in a min-heap ordered by g. 2) Pop the
     #                cheapest node; skip it if a cheaper copy was already expanded.
     #                3) Record it, stop if it is the goal. 4) For each neighbor
     #                compute new g = g + step cost, and push it if it is cheaper
     #                than any known g. 5) Track the biggest heap size.
-    def _search_ucs(self, allow_diagonal: bool) -> SearchResult:
-        start_position = self.grid_model.start_pos
-        goal_position = self.grid_model.goal_pos
+    def _search_ucs(
+        self,
+        start_position: Tuple[int, int],
+        goal_position: Tuple[int, int],
+        allow_diagonal: bool,
+        safe_buffer: bool = False,
+    ) -> SearchResult:
+        allowed_positions = (start_position, goal_position)
 
         tie_breaker = 0
         heap: list = []
@@ -1310,7 +1491,9 @@ class SearchEngine:
                     len(visited_order), peak_frontier_size,
                 )
 
-            for next_position, step_cost in self._get_moves(node.position, allow_diagonal):
+            for next_position, step_cost in self._get_moves(
+                node.position, allow_diagonal, safe_buffer, allowed_positions
+            ):
                 new_g_cost = node.g_cost + step_cost
                 known_g_cost = best_g_cost.get(next_position)
                 if known_g_cost is None or new_g_cost < known_g_cost:
@@ -1331,18 +1514,27 @@ class SearchEngine:
     # What it does : A* Search. Expands the node with the smallest f = g + h, where
     #                h is an admissible Manhattan or Euclidean estimate, so it
     #                returns the minimum-cost route while exploring fewer cells than UCS.
-    # Inputs       : heuristic_name and allow_diagonal.
+    # Inputs       : start_position, goal_position, heuristic_name, allow_diagonal
+    #                and safe_buffer.
     # Returns      : A SearchResult.
     # Steps        : 1) Put the start in a min-heap ordered by f. 2) Pop the node
     #                with the lowest f; skip it if already expanded. 3) Record it,
     #                stop if it is the goal. 4) For each neighbor compute new g,
     #                and when it is cheaper than any known g, push it with
     #                f = new g + heuristic. 5) Track the biggest heap size.
-    def _search_astar(self, heuristic_name: str, allow_diagonal: bool) -> SearchResult:
-        start_position = self.grid_model.start_pos
-        goal_position = self.grid_model.goal_pos
+    def _search_astar(
+        self,
+        start_position: Tuple[int, int],
+        goal_position: Tuple[int, int],
+        heuristic_name: str,
+        allow_diagonal: bool,
+        safe_buffer: bool = False,
+    ) -> SearchResult:
+        allowed_positions = (start_position, goal_position)
 
-        start_h_cost = self.calculate_heuristic(start_position, heuristic_name, allow_diagonal)
+        start_h_cost = self.calculate_heuristic(
+            start_position, heuristic_name, allow_diagonal, goal_pos=goal_position
+        )
         tie_breaker = 0
         heap: list = []
         heapq.heappush(
@@ -1370,12 +1562,16 @@ class SearchEngine:
                     len(visited_order), peak_frontier_size,
                 )
 
-            for next_position, step_cost in self._get_moves(node.position, allow_diagonal):
+            for next_position, step_cost in self._get_moves(
+                node.position, allow_diagonal, safe_buffer, allowed_positions
+            ):
                 new_g_cost = node.g_cost + step_cost
                 known_g_cost = best_g_cost.get(next_position)
                 if known_g_cost is None or new_g_cost < known_g_cost:
                     best_g_cost[next_position] = new_g_cost
-                    h_cost = self.calculate_heuristic(next_position, heuristic_name, allow_diagonal)
+                    h_cost = self.calculate_heuristic(
+                        next_position, heuristic_name, allow_diagonal, goal_pos=goal_position
+                    )
                     tie_breaker += 1
                     next_node = SearchNode(next_position, node, new_g_cost, node.depth + 1)
                     heapq.heappush(heap, (new_g_cost + h_cost, tie_breaker, next_node))
@@ -1391,26 +1587,749 @@ class SearchEngine:
 
 
 # ==============================================================================
-# 5. TKINTER GUI APPLICATION (AegisRouteApp)
+# 5. CSP CONSTRAINT VALIDATOR (Hazard Exclusion, Medkit Pickup, Battery Budget)
+# ==============================================================================
+
+
+# What it does : Creates an empty default SearchResult for CSPResult fields.
+# Inputs       : None.
+# Returns      : A blank SearchResult marked with A*.
+# Steps        : 1) Construct and return a fresh SearchResult.
+def _default_search_result() -> SearchResult:
+    return SearchResult(algorithm=ALGORITHM_ASTAR)
+
+
+@dataclass
+class CSPResult:
+    """Constraint validation report covering hazard, medkit and battery constraints."""
+
+    is_valid: bool
+    violated_constraints: List[str] = field(default_factory=list)
+    required_cost: float = 0.0
+    battery_budget: float = math.inf
+    remaining_battery: float = math.inf
+    summary: str = ""
+    search_result: SearchResult = field(default_factory=_default_search_result)
+    leg_results: List[SearchResult] = field(default_factory=list)
+    medkit_used: bool = False
+    medkit_visited: bool = False
+    safe_buffer_enabled: bool = False
+    battery_unlimited: bool = True
+    hazard_buffer_blocked: bool = False
+    medkit_leg_failed: bool = False
+    leg1_cost: float = 0.0
+    leg2_cost: float = 0.0
+
+
+class CSPValidator:
+    """Validates rescue routes against Hard Constraints (Hazard, Medkit, Battery)."""
+
+    # What it does : Creates a CSP validator connected to the grid and search engine.
+    # Inputs       : grid_model and search_engine.
+    # Returns      : Nothing.
+    # Steps        : 1) Save references to the grid model and search engine.
+    def __init__(self, grid_model: GridModel, search_engine: SearchEngine) -> None:
+        self.grid_model: GridModel = grid_model
+        self.search_engine: SearchEngine = search_engine
+
+    # What it does : Runs the rescue mission search and checks all three CSP constraints.
+    # Inputs       : algorithm, heuristic_name, allow_diagonal, max_depth,
+    #                battery_budget (number or None for unlimited), and safe_buffer.
+    # Returns      : A CSPResult describing whether the mission passes or fails.
+    # Steps        : 1) Check if a Medkit Depot is placed. 2) Run a direct search or
+    #                a two-leg search (Start -> Medkit -> Goal). 3) If no path was
+    #                found, inspect why (safe buffer, medkit leg, or walls).
+    #                4) If a path was found and battery is limited, check budget vs cost.
+    #                5) Build a plain-English summary and return the CSPResult.
+    def validate(
+        self,
+        algorithm: str,
+        heuristic_name: str = HEURISTIC_MANHATTAN,
+        allow_diagonal: bool = False,
+        max_depth: Optional[int] = None,
+        battery_budget: Optional[float] = None,
+        safe_buffer: bool = False,
+    ) -> CSPResult:
+        medkit_pos = self.grid_model.medkit_pos
+        medkit_used = medkit_pos is not None
+
+        if medkit_used:
+            combined_result, leg_results, leg1_cost, leg2_cost = self._run_two_leg_search(
+                algorithm,
+                heuristic_name,
+                allow_diagonal,
+                max_depth,
+                safe_buffer,
+                medkit_pos,
+            )
+            medkit_visited = combined_result.found and (medkit_pos in combined_result.path)
+        else:
+            single_leg = self.search_engine.run(
+                algorithm,
+                heuristic_name=heuristic_name,
+                allow_diagonal=allow_diagonal,
+                max_depth=max_depth,
+                safe_buffer=safe_buffer,
+            )
+            combined_result = single_leg
+            leg_results = [single_leg]
+            leg1_cost = single_leg.total_cost if single_leg.found else 0.0
+            leg2_cost = 0.0
+            medkit_visited = False
+
+        violated_constraints: List[str] = []
+        hazard_buffer_blocked = False
+        medkit_leg_failed = False
+
+        if not combined_result.found:
+            if safe_buffer:
+                hazard_buffer_blocked = self._check_safe_buffer_blocked(
+                    algorithm, heuristic_name, allow_diagonal, max_depth, medkit_pos
+                )
+            if hazard_buffer_blocked:
+                violated_constraints.append(
+                    "Hazard Exclusion (Safe Buffer): Fire safety buffer blocked the path."
+                )
+            if medkit_used:
+                medkit_leg_failed = True
+                if not leg_results[0].found:
+                    violated_constraints.append(
+                        "Mandatory Medkit Pickup: Cannot reach Medkit Depot from Start."
+                    )
+                else:
+                    violated_constraints.append(
+                        "Mandatory Medkit Pickup: Cannot reach Goal (Hospital) from Medkit Depot."
+                    )
+            elif not hazard_buffer_blocked:
+                violated_constraints.append(
+                    "Hazard Exclusion: Blocked cells prevent reaching Goal (Hospital)."
+                )
+
+        battery_unlimited = (battery_budget is None) or math.isinf(battery_budget)
+        effective_budget = math.inf if battery_unlimited else float(battery_budget)
+        required_cost = combined_result.total_cost if combined_result.found else 0.0
+
+        if battery_unlimited:
+            remaining_battery = math.inf
+        elif combined_result.found:
+            remaining_battery = effective_budget - required_cost
+            if remaining_battery < -1e-9:
+                shortage = required_cost - effective_budget
+                violated_constraints.append(
+                    f"Battery Budget Exceeded: Need {required_cost:.2f}, "
+                    f"Have {effective_budget:.2f} (Short by {shortage:.2f})."
+                )
+        else:
+            remaining_battery = effective_budget
+
+        is_valid = combined_result.found and len(violated_constraints) == 0
+
+        csp_result = CSPResult(
+            is_valid=is_valid,
+            violated_constraints=violated_constraints,
+            required_cost=required_cost,
+            battery_budget=effective_budget,
+            remaining_battery=remaining_battery,
+            summary="",
+            search_result=combined_result,
+            leg_results=leg_results,
+            medkit_used=medkit_used,
+            medkit_visited=medkit_visited,
+            safe_buffer_enabled=safe_buffer,
+            battery_unlimited=battery_unlimited,
+            hazard_buffer_blocked=hazard_buffer_blocked,
+            medkit_leg_failed=medkit_leg_failed,
+            leg1_cost=leg1_cost,
+            leg2_cost=leg2_cost,
+        )
+        csp_result.summary = self._build_csp_summary(csp_result)
+        return csp_result
+
+    # What it does : Searches Start -> Medkit and Medkit -> Goal, then merges them.
+    # Inputs       : algorithm, heuristic_name, allow_diagonal, max_depth,
+    #                safe_buffer and medkit_pos.
+    # Returns      : (combined SearchResult, [leg1, leg2], leg1_cost, leg2_cost).
+    # Steps        : 1) Run search from Start to Medkit. 2) Run search from Medkit
+    #                to Goal. 3) Merge both legs into one SearchResult so metrics
+    #                and animation work across the whole two-leg trip.
+    def _run_two_leg_search(
+        self,
+        algorithm: str,
+        heuristic_name: str,
+        allow_diagonal: bool,
+        max_depth: Optional[int],
+        safe_buffer: bool,
+        medkit_pos: Tuple[int, int],
+    ) -> Tuple[SearchResult, List[SearchResult], float, float]:
+        leg1 = self.search_engine.run(
+            algorithm,
+            heuristic_name=heuristic_name,
+            allow_diagonal=allow_diagonal,
+            max_depth=max_depth,
+            start_pos=self.grid_model.start_pos,
+            goal_pos=medkit_pos,
+            safe_buffer=safe_buffer,
+        )
+        leg2 = self.search_engine.run(
+            algorithm,
+            heuristic_name=heuristic_name,
+            allow_diagonal=allow_diagonal,
+            max_depth=max_depth,
+            start_pos=medkit_pos,
+            goal_pos=self.grid_model.goal_pos,
+            safe_buffer=safe_buffer,
+        )
+        combined = self._combine_leg_results(algorithm, leg1, leg2)
+        leg1_cost = leg1.total_cost if leg1.found else 0.0
+        leg2_cost = leg2.total_cost if leg2.found else 0.0
+        return (combined, [leg1, leg2], leg1_cost, leg2_cost)
+
+    # What it does : Joins Leg 1 (Start -> Medkit) and Leg 2 (Medkit -> Goal)
+    #                into one SearchResult with combined path, cost and metrics.
+    # Inputs       : algorithm name, leg1 SearchResult and leg2 SearchResult.
+    # Returns      : One combined SearchResult.
+    # Steps        : 1) Add visited orders, frontier lists, node counts and runtimes.
+    #                2) If Leg 1 failed, keep Leg 1 status and show only Leg 1
+    #                exploration. 3) If both succeeded, glue the paths together
+    #                without repeating the Medkit cell twice and sum the costs.
+    def _combine_leg_results(
+        self, algorithm: str, leg1: SearchResult, leg2: SearchResult
+    ) -> SearchResult:
+        combined = SearchResult(algorithm=algorithm)
+
+        if not leg1.found:
+            combined.visited_order = list(leg1.visited_order)
+            combined.frontier_added_per_step = list(leg1.frontier_added_per_step)
+            combined.nodes_explored = leg1.nodes_explored
+            combined.peak_frontier_size = leg1.peak_frontier_size
+            combined.runtime_ms = leg1.runtime_ms
+            combined.depth_cutoff = leg1.depth_cutoff
+            combined.status = leg1.status
+            combined.status_message = (
+                f"{algorithm} could not reach the Medkit Depot from Start."
+            )
+            return combined
+
+        combined.visited_order = leg1.visited_order + leg2.visited_order
+        combined.frontier_added_per_step = (
+            leg1.frontier_added_per_step + leg2.frontier_added_per_step
+        )
+        combined.nodes_explored = leg1.nodes_explored + leg2.nodes_explored
+        combined.peak_frontier_size = max(
+            leg1.peak_frontier_size, leg2.peak_frontier_size
+        )
+        combined.runtime_ms = leg1.runtime_ms + leg2.runtime_ms
+
+        if not leg2.found:
+            combined.depth_cutoff = leg2.depth_cutoff
+            combined.status = leg2.status
+            combined.status_message = (
+                f"{algorithm} reached the Medkit Depot but could not reach the Hospital."
+            )
+            return combined
+
+        combined.found = True
+        combined.path = leg1.path + leg2.path[1:]
+        combined.path_length = len(combined.path) - 1
+        combined.total_cost = leg1.total_cost + leg2.total_cost
+        combined.status = STATUS_FOUND
+        combined.status_message = (
+            f"{algorithm} visited Medkit and reached Hospital in {combined.path_length} "
+            f"steps (Leg1: {leg1.total_cost:.2f} + Leg2: {leg2.total_cost:.2f} = "
+            f"{combined.total_cost:.2f})."
+        )
+        return combined
+
+    # What it does : Tests whether a path would exist if the Safe Buffer were off.
+    # Inputs       : algorithm, heuristic_name, allow_diagonal, max_depth and medkit_pos.
+    # Returns      : True if turning Safe Buffer off makes the mission reachable.
+    # Steps        : 1) Run the same leg(s) with safe_buffer=False.
+    #                2) Return True when those unbuffered leg(s) find a path.
+    def _check_safe_buffer_blocked(
+        self,
+        algorithm: str,
+        heuristic_name: str,
+        allow_diagonal: bool,
+        max_depth: Optional[int],
+        medkit_pos: Optional[Tuple[int, int]],
+    ) -> bool:
+        if medkit_pos is None:
+            unbuffered = self.search_engine.run(
+                algorithm,
+                heuristic_name=heuristic_name,
+                allow_diagonal=allow_diagonal,
+                max_depth=max_depth,
+                safe_buffer=False,
+            )
+            return unbuffered.found
+
+        leg1_ok = self.search_engine.run(
+            algorithm,
+            heuristic_name=heuristic_name,
+            allow_diagonal=allow_diagonal,
+            max_depth=max_depth,
+            start_pos=self.grid_model.start_pos,
+            goal_pos=medkit_pos,
+            safe_buffer=False,
+        ).found
+        if not leg1_ok:
+            return False
+        leg2_ok = self.search_engine.run(
+            algorithm,
+            heuristic_name=heuristic_name,
+            allow_diagonal=allow_diagonal,
+            max_depth=max_depth,
+            start_pos=medkit_pos,
+            goal_pos=self.grid_model.goal_pos,
+            safe_buffer=False,
+        ).found
+        return leg2_ok
+
+    # What it does : Writes one clear sentence explaining the CSP result.
+    # Inputs       : result - the CSPResult to summarize.
+    # Returns      : A plain-English summary string.
+    # Steps        : 1) If valid, say PASS and report the remaining battery.
+    #                2) If invalid, say FAIL and join the violated constraints.
+    def _build_csp_summary(self, result: CSPResult) -> str:
+        if result.is_valid:
+            if result.battery_unlimited:
+                return (
+                    f"CSP PASS: Mission constraints satisfied with cost "
+                    f"{result.required_cost:.2f} (Battery: Unlimited)."
+                )
+            return (
+                f"CSP PASS: Cost {result.required_cost:.2f} within budget "
+                f"{result.battery_budget:.2f} (Remaining: {result.remaining_battery:.2f})."
+            )
+        joined_violations = " | ".join(result.violated_constraints)
+        return f"CSP FAIL: {joined_violations}"
+
+
+# ==============================================================================
+# 6. RULE-BASED EXPERT SYSTEM (Forward Chaining Advisor & Explanations)
+# ==============================================================================
+
+
+@dataclass
+class ExpertAdvice:
+    """Output produced by the forward-chaining Expert System."""
+
+    facts: Dict[str, object] = field(default_factory=dict)
+    recommended_algorithm: str = ALGORITHM_ASTAR
+    fired_rules: List[str] = field(default_factory=list)
+    advice_lines: List[str] = field(default_factory=list)
+    formatted_report: str = ""
+
+
+class ExpertSystem:
+    """Forward-chaining rule-based advisor that recommends algorithms and explains outcomes."""
+
+    # What it does : Collects live facts from the grid, settings and optional CSPResult.
+    # Inputs       : grid_model, selected_algorithm, heuristic_name, allow_diagonal,
+    #                safe_buffer, battery_budget and optional csp_result.
+    # Returns      : A dictionary of named facts for the rule engine.
+    # Steps        : 1) Count rubble, flood and wall density on the grid.
+    #                2) Record active settings (medkit, safe buffer, diagonals,
+    #                battery budget). 3) If a CSPResult is provided, copy path
+    #                found, cost, battery shortage and failure flags.
+    def extract_facts(
+        self,
+        grid_model: GridModel,
+        selected_algorithm: str,
+        heuristic_name: str,
+        allow_diagonal: bool,
+        safe_buffer: bool,
+        battery_budget: Optional[float],
+        csp_result: Optional[CSPResult] = None,
+    ) -> Dict[str, object]:
+        rubble_count = grid_model.count_terrain(TERRAIN_RUBBLE)
+        flood_count = grid_model.count_terrain(TERRAIN_FLOOD)
+        has_weighted_terrain = (rubble_count + flood_count) > 0
+        density = grid_model.obstacle_density()
+
+        battery_limited = (battery_budget is not None) and (not math.isinf(battery_budget))
+        budget_value = float(battery_budget) if battery_limited else math.inf
+
+        facts: Dict[str, object] = {
+            "rubble_count": rubble_count,
+            "flood_count": flood_count,
+            "has_weighted_terrain": has_weighted_terrain,
+            "obstacle_density": density,
+            "high_obstacle_density": density >= 0.25,
+            "medkit_placed": grid_model.medkit_pos is not None,
+            "safe_buffer_active": safe_buffer,
+            "allow_diagonal": allow_diagonal,
+            "selected_algorithm": selected_algorithm,
+            "heuristic_name": heuristic_name,
+            "battery_limited": battery_limited,
+            "battery_budget": budget_value,
+            "battery_tight": battery_limited and budget_value <= 40.0,
+            "has_run_search": csp_result is not None,
+            "path_found": False,
+            "depth_cutoff": False,
+            "csp_valid": False,
+            "required_cost": 0.0,
+            "remaining_battery": budget_value,
+            "battery_shortage": False,
+            "hazard_buffer_blocked": False,
+            "medkit_leg_failed": False,
+            "needs_cost_aware_search": False,
+            "recommended_algorithm": ALGORITHM_ASTAR,
+        }
+
+        if csp_result is not None:
+            search_res = csp_result.search_result
+            facts["path_found"] = search_res.found
+            facts["depth_cutoff"] = search_res.depth_cutoff
+            facts["csp_valid"] = csp_result.is_valid
+            facts["required_cost"] = csp_result.required_cost
+            facts["remaining_battery"] = csp_result.remaining_battery
+            facts["hazard_buffer_blocked"] = csp_result.hazard_buffer_blocked
+            facts["medkit_leg_failed"] = csp_result.medkit_leg_failed
+            if battery_limited and search_res.found:
+                facts["battery_shortage"] = csp_result.remaining_battery < -1e-9
+                if not facts["battery_shortage"] and budget_value > 0:
+                    facts["battery_tight"] = csp_result.remaining_battery <= (0.20 * budget_value)
+
+        return facts
+
+    # What it does : Runs forward chaining over 10 IF-THEN rules to produce advice.
+    # Inputs       : grid_model, selected_algorithm, heuristic_name, allow_diagonal,
+    #                safe_buffer, battery_budget and optional csp_result.
+    # Returns      : An ExpertAdvice object containing fired rules and full report text.
+    # Steps        : 1) Extract live facts into working memory. 2) Build the ordered
+    #                list of 10 rule methods. 3) Loop until a pass fires no new rules:
+    #                each unfired rule tests its IF condition, asserts any new derived
+    #                facts and adds its explanation. 4) Format the readable report.
+    def evaluate(
+        self,
+        grid_model: GridModel,
+        selected_algorithm: str,
+        heuristic_name: str,
+        allow_diagonal: bool,
+        safe_buffer: bool,
+        battery_budget: Optional[float],
+        csp_result: Optional[CSPResult] = None,
+    ) -> ExpertAdvice:
+        facts = self.extract_facts(
+            grid_model,
+            selected_algorithm,
+            heuristic_name,
+            allow_diagonal,
+            safe_buffer,
+            battery_budget,
+            csp_result,
+        )
+
+        rule_methods = [
+            self._rule_r1_weighted_terrain,
+            self._rule_r2_unweighted_open,
+            self._rule_r3_dense_obstacles,
+            self._rule_r4_uninformed_on_weights,
+            self._rule_r5_diagonal_admissibility,
+            self._rule_r6_medkit_two_leg,
+            self._rule_r7_safe_buffer_impact,
+            self._rule_r8_unreachable_explanation,
+            self._rule_r9_battery_diagnosis,
+            self._rule_r10_mission_pass,
+        ]
+
+        fired_rules: List[str] = []
+        fired_set = set()
+        advice_lines: List[str] = []
+
+        rule_fired_in_pass = True
+        while rule_fired_in_pass:
+            rule_fired_in_pass = False
+            for rule_method in rule_methods:
+                rule_id, message = rule_method(facts, fired_set)
+                if rule_id is not None and rule_id not in fired_set:
+                    fired_set.add(rule_id)
+                    fired_rules.append(rule_id)
+                    advice_lines.append(f"[{rule_id}] {message}")
+                    rule_fired_in_pass = True
+
+        recommended = str(facts["recommended_algorithm"])
+        formatted_report = self._format_report(facts, recommended, fired_rules, advice_lines)
+        return ExpertAdvice(
+            facts=facts,
+            recommended_algorithm=recommended,
+            fired_rules=fired_rules,
+            advice_lines=advice_lines,
+            formatted_report=formatted_report,
+        )
+
+    # What it does : Rule R1 — Weighted terrain makes cost-aware search necessary.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R1", message) if triggered, else (None, "").
+    # Steps        : 1) Check if rubble or flood cells exist. 2) Assert derived facts
+    #                needs_cost_aware_search=True and recommended_algorithm="A*".
+    #                3) Return an explanation recommending A* or UCS.
+    def _rule_r1_weighted_terrain(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R1" in fired_set or not facts["has_weighted_terrain"]:
+            return (None, "")
+        facts["needs_cost_aware_search"] = True
+        facts["recommended_algorithm"] = ALGORITHM_ASTAR
+        rubble = facts["rubble_count"]
+        flood = facts["flood_count"]
+        return (
+            "R1",
+            f"Weighted terrain detected (Rubble: {rubble}, Flood: {flood}). "
+            f"Recommend A* or UCS so expensive zones are avoided.",
+        )
+
+    # What it does : Rule R2 — Open unweighted grids work cleanly with BFS/A* or IDS.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R2", message) if triggered, else (None, "").
+    # Steps        : 1) Check if there is no weighted terrain and low wall density.
+    #                2) Recommend BFS (or IDS for strict low-memory use).
+    def _rule_r2_unweighted_open(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R2" in fired_set:
+            return (None, "")
+        if facts["has_weighted_terrain"] or facts["high_obstacle_density"]:
+            return (None, "")
+        facts["recommended_algorithm"] = ALGORITHM_BFS
+        return (
+            "R2",
+            "Grid is open and unweighted (all costs = 1). BFS or A* finds "
+            "the fewest steps; IDS also works with minimal memory.",
+        )
+
+    # What it does : Rule R3 — Dense walls or mazes favor heuristic-guided A*.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R3", message) if triggered, else (None, "").
+    # Steps        : 1) Check for high obstacle density without weighted terrain.
+    #                2) Assert recommended_algorithm="A*" and explain why.
+    def _rule_r3_dense_obstacles(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R3" in fired_set:
+            return (None, "")
+        if not facts["high_obstacle_density"] or facts["has_weighted_terrain"]:
+            return (None, "")
+        facts["recommended_algorithm"] = ALGORITHM_ASTAR
+        pct = float(facts["obstacle_density"]) * 100.0
+        return (
+            "R3",
+            f"High obstacle density ({pct:.1f}% blocked). Recommend A* "
+            f"to guide search through corridors and explore fewer cells.",
+        )
+
+    # What it does : Rule R4 — Warns when an unweighted algorithm runs on weighted terrain.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R4", message) if triggered, else (None, "").
+    # Steps        : 1) Check derived fact needs_cost_aware_search and whether the
+    #                selected algorithm is BFS, DFS or IDS. 2) Warn and advise A*/UCS.
+    def _rule_r4_uninformed_on_weights(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R4" in fired_set or not facts["needs_cost_aware_search"]:
+            return (None, "")
+        algo = str(facts["selected_algorithm"])
+        if algo not in (ALGORITHM_BFS, ALGORITHM_DFS, ALGORITHM_IDS):
+            return (None, "")
+        return (
+            "R4",
+            f"Warning: {algo} ignores Rubble (cost 4) and Flood (cost 8) weights, "
+            f"risking high cost. Switch to A* or UCS for optimal cost.",
+        )
+
+    # What it does : Rule R5 — Explains 8-way diagonal step cost and admissibility.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R5", message) if triggered, else (None, "").
+    # Steps        : 1) Check if allow_diagonal is True and A* is selected.
+    #                2) Explain that diagonal moves cost terrain * sqrt(2).
+    def _rule_r5_diagonal_admissibility(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R5" in fired_set or not facts["allow_diagonal"]:
+            return (None, "")
+        if facts["selected_algorithm"] != ALGORITHM_ASTAR:
+            return (None, "")
+        heuristic = facts["heuristic_name"]
+        return (
+            "R5",
+            f"8-way diagonals enabled with A* ({heuristic}): diagonal steps cost "
+            f"terrain * 1.414 and heuristic stays admissible.",
+        )
+
+    # What it does : Rule R6 — Explains the mandatory Medkit two-leg detour.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R6", message) if triggered, else (None, "").
+    # Steps        : 1) Check if a Medkit Depot is placed. 2) Explain the two-leg
+    #                route requirement (Start -> Medkit -> Goal) and any leg failure.
+    def _rule_r6_medkit_two_leg(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R6" in fired_set or not facts["medkit_placed"]:
+            return (None, "")
+        if facts["has_run_search"] and facts["medkit_leg_failed"]:
+            return (
+                "R6",
+                "Mandatory Medkit constraint failed: either Start -> Medkit or "
+                "Medkit -> Goal is blocked.",
+            )
+        return (
+            "R6",
+            "Medkit Depot placed: CSP requires a two-leg route (Start -> Medkit -> Goal), "
+            "which increases total path cost over a direct trip.",
+        )
+
+    # What it does : Rule R7 — Explains Safe Buffer Around Fire behavior or blockage.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R7", message) if triggered, else (None, "").
+    # Steps        : 1) Check if Safe Buffer is active. 2) If it blocked the route,
+    #                report that clearly; otherwise note that buffer cells are avoided.
+    def _rule_r7_safe_buffer_impact(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R7" in fired_set or not facts["safe_buffer_active"]:
+            return (None, "")
+        if facts["hazard_buffer_blocked"]:
+            return (
+                "R7",
+                "Safe Buffer Around Fire blocked the only available corridor/shortcut! "
+                "Route is reachable only if you widen corridors or disable the buffer.",
+            )
+        return (
+            "R7",
+            "Safe Buffer Around Fire is ON: cells orthogonally next to walls/fire "
+            "are avoided, which may force a safer detour.",
+        )
+
+    # What it does : Rule R8 — Explains why no path was found when target is unreachable.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R8", message) if triggered, else (None, "").
+    # Steps        : 1) Check that search ran, failed, and was not caused by Safe Buffer.
+    #                2) Distinguish IDS depth cutoff from a completely sealed target.
+    def _rule_r8_unreachable_explanation(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R8" in fired_set or not facts["has_run_search"]:
+            return (None, "")
+        if facts["path_found"] or facts["hazard_buffer_blocked"]:
+            return (None, "")
+        if facts["depth_cutoff"]:
+            return (
+                "R8",
+                "Search stopped due to IDS max-depth cutoff before reaching the target.",
+            )
+        return (
+            "R8",
+            "Route failed: walls/fire completely seal off the Goal or Medkit Depot.",
+        )
+
+    # What it does : Rule R9 — Diagnoses Battery Budget failure or tight battery margin.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R9", message) if triggered, else (None, "").
+    # Steps        : 1) If battery is limited and shortage occurred after search,
+    #                report exact Need vs Have and suggest A*/UCS or higher budget.
+    #                2) Else if battery margin is tight, warn the operator.
+    def _rule_r9_battery_diagnosis(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R9" in fired_set or not facts["battery_limited"]:
+            return (None, "")
+        budget = float(facts["battery_budget"])
+        if facts["has_run_search"] and facts["path_found"] and facts["battery_shortage"]:
+            needed = float(facts["required_cost"])
+            short = needed - budget
+            return (
+                "R9",
+                f"Battery shortage! Route needs {needed:.2f} energy but budget is "
+                f"{budget:.2f} (short by {short:.2f}). Raise budget or optimize route.",
+            )
+        if facts["battery_tight"]:
+            if facts["has_run_search"] and facts["path_found"]:
+                rem = float(facts["remaining_battery"])
+                return (
+                    "R9",
+                    f"Battery margin is tight (Remaining: {rem:.2f} out of {budget:.2f}).",
+                )
+            return (
+                "R9",
+                f"Battery budget ({budget:.0f}) is tight; prefer A* or UCS to save energy.",
+            )
+        return (None, "")
+
+    # What it does : Rule R10 — Confirms mission success when all CSP rules pass.
+    # Inputs       : facts dict and set of already-fired rule IDs.
+    # Returns      : ("R10", message) if triggered, else (None, "").
+    # Steps        : 1) Check that search ran and csp_valid is True.
+    #                2) Print a clear pass confirmation with cost and battery status.
+    def _rule_r10_mission_pass(
+        self, facts: Dict[str, object], fired_set: set
+    ) -> Tuple[Optional[str], str]:
+        if "R10" in fired_set or not facts["has_run_search"]:
+            return (None, "")
+        if not facts["csp_valid"]:
+            return (None, "")
+        cost = float(facts["required_cost"])
+        if facts["battery_limited"]:
+            rem = float(facts["remaining_battery"])
+            return (
+                "R10",
+                f"Mission approved: all CSP constraints passed (Cost: {cost:.2f}, "
+                f"Battery Left: {rem:.2f}).",
+            )
+        return (
+            "R10",
+            f"Mission approved: all CSP constraints passed (Cost: {cost:.2f}, "
+            f"Battery: Unlimited).",
+        )
+
+    # What it does : Formats the fired rules and summary header for the AI Advisor box.
+    # Inputs       : facts dict, recommended algorithm, fired_rules and advice_lines.
+    # Returns      : A multi-line string ready for display in tk.Text.
+    # Steps        : 1) Build a header line showing Recommended Algorithm and fired IDs.
+    #                2) Append every fired rule's explanation line. 3) Return joined text.
+    def _format_report(
+        self,
+        facts: Dict[str, object],
+        recommended: str,
+        fired_rules: List[str],
+        advice_lines: List[str],
+    ) -> str:
+        header = (
+            f"Recommended: {recommended}  |  Selected: {facts['selected_algorithm']}\n"
+            f"Fired Rules: {', '.join(fired_rules) if fired_rules else 'None'}\n"
+            + ("-" * 42)
+        )
+        if not advice_lines:
+            return header + "\nNo special advisories for current grid."
+        return header + "\n" + "\n".join(advice_lines)
+
+
+RuleEngine = ExpertSystem
+
+
+# ==============================================================================
+# 7. TKINTER GUI APPLICATION (AegisRouteApp)
 # ==============================================================================
 
 
 class AegisRouteApp:
-    """Midnight-themed Tkinter GUI for AegisRoute AI (Phase 2)."""
+    """Midnight-themed Tkinter GUI for AegisRoute AI (Phase 3)."""
 
     # What it does : Builds the whole application window and its state.
     # Inputs       : root - the Tk root window.
     # Returns      : Nothing.
-    # Steps        : 1) Create the grid model, generators and search engine.
-    #                2) Create all Tk variables used by the sidebar and footer.
+    # Steps        : 1) Create the grid model, generators, search engine, CSP
+    #                validator and expert system. 2) Create all Tk variables.
     #                3) Configure the window, styles, layout and canvas.
-    #                4) Bind mouse and keyboard events and draw everything.
+    #                4) Bind events, populate initial metrics and AI advice.
     def __init__(self, root: tk.Tk) -> None:
         self.root: tk.Tk = root
         self.model: GridModel = GridModel(DEFAULT_ROWS, DEFAULT_COLS)
         self.maze_generator: MazeGenerator = MazeGenerator()
         self.scenario_generator: WeightedScenarioGenerator = WeightedScenarioGenerator()
         self.search_engine: SearchEngine = SearchEngine(self.model)
+        self.csp_validator: CSPValidator = CSPValidator(self.model, self.search_engine)
+        self.expert_system: ExpertSystem = ExpertSystem()
 
         self.active_mode: str = MODE_WALL
         self._hover_coords: Optional[Tuple[int, int]] = None
@@ -1418,18 +2337,21 @@ class AegisRouteApp:
         self._cell_rects: List[List[int]] = []
         self._start_badge_id: Optional[int] = None
         self._goal_badge_id: Optional[int] = None
+        self._medkit_badge_id: Optional[int] = None
         self._cell_size: float = float(DEFAULT_CELL_SIZE)
         self._offset_x: float = 0.0
         self._offset_y: float = 0.0
 
         self._animation_job: Optional[str] = None
         self._animation_result: Optional[SearchResult] = None
+        self._last_csp_result: Optional[CSPResult] = None
         self._animation_visited_index: int = 0
         self._animation_path_index: int = 0
         self._search_marks_visible: bool = False
 
         self.var_start_pos = tk.StringVar()
         self.var_goal_pos = tk.StringVar()
+        self.var_medkit_pos = tk.StringVar()
         self.var_wall_stats = tk.StringVar()
         self.var_road_stats = tk.StringVar()
         self.var_rubble_stats = tk.StringVar()
@@ -1447,8 +2369,17 @@ class AegisRouteApp:
         self.var_speed = tk.IntVar(value=2)
         self.var_speed_label = tk.StringVar(value=f"Speed: {SPEED_NAMES[2]}")
 
+        self.var_safe_buffer = tk.BooleanVar(value=False)
+        self.var_battery_budget = tk.IntVar(value=DEFAULT_BATTERY_BUDGET)
+        self.var_battery_unlimited = tk.BooleanVar(value=False)
+        self.var_battery_label = tk.StringVar(
+            value=f"Battery Budget: {DEFAULT_BATTERY_BUDGET}"
+        )
+
         self.var_metric_algorithm = tk.StringVar()
         self.var_metric_status = tk.StringVar()
+        self.var_metric_csp = tk.StringVar()
+        self.var_metric_battery = tk.StringVar()
         self.var_metric_nodes = tk.StringVar()
         self.var_metric_cost = tk.StringVar()
         self.var_metric_length = tk.StringVar()
@@ -1456,10 +2387,14 @@ class AegisRouteApp:
         self.var_metric_frontier = tk.StringVar()
         self.var_status_message = tk.StringVar()
         self.metric_status_label: Optional[tk.Label] = None
+        self.metric_csp_label: Optional[tk.Label] = None
 
         self._mode_buttons: Dict[str, tk.Button] = {}
         self._button_colors: Dict[tk.Widget, Tuple[str, str]] = {}
         self.heuristic_combo: Optional[ttk.Combobox] = None
+        self.battery_scale: Optional[tk.Scale] = None
+        self.battery_spinbox: Optional[tk.Spinbox] = None
+        self.advisor_text: Optional[tk.Text] = None
         self.sidebar_canvas: Optional[tk.Canvas] = None
         self.sidebar_frame: Optional[tk.Frame] = None
         self._sidebar_window_id: Optional[int] = None
@@ -1473,7 +2408,9 @@ class AegisRouteApp:
         self._fit_window_to_content()
         self._reset_metrics_panel()
         self._update_heuristic_state()
+        self._update_battery_controls_state()
         self._refresh_all()
+        self.on_check_ai_advice()
 
     # ------------------------------------------------------------------
     # Window & Layout Construction
@@ -1690,7 +2627,9 @@ class AegisRouteApp:
         self._build_scrollable_sidebar(sidebar_wrapper)
 
         self._build_search_card(self.sidebar_frame)
+        self._build_csp_card(self.sidebar_frame)
         self._build_metrics_card(self.sidebar_frame)
+        self._build_advisor_card(self.sidebar_frame)
         self._build_mode_card(self.sidebar_frame)
         self._build_controls_card(self.sidebar_frame)
         self._build_status_legend_card(self.sidebar_frame)
@@ -1955,17 +2894,108 @@ class AegisRouteApp:
         )
         clear_search_button.pack(fill="x")
 
-    # What it does : Builds the LIVE METRICS card with seven read-only rows.
+    # What it does : Builds the CSP CONSTRAINTS card (Safe Buffer and Battery Budget).
     # Inputs       : parent - the sidebar frame.
     # Returns      : Nothing.
-    # Steps        : 1) Create the card. 2) Add one row per metric (algorithm,
-    #                status, nodes, cost, length, time, peak frontier).
-    #                3) Add a short status message line under the rows.
+    # Steps        : 1) Create the card. 2) Add the Safe Buffer Around Fire checkbox.
+    #                3) Add the Battery Budget header, numeric Spinbox and slider.
+    #                4) Add the Unlimited Battery checkbox.
+    def _build_csp_card(self, parent: tk.Frame) -> None:
+        card = self._create_sidebar_card(parent, "CSP CONSTRAINTS")
+
+        tk.Checkbutton(
+            card,
+            text="Safe Buffer Around Fire (avoid adj.)",
+            variable=self.var_safe_buffer,
+            command=self._on_csp_setting_changed,
+            font=("Segoe UI", 8),
+            fg=MidnightTheme.TEXT_SECONDARY,
+            bg=MidnightTheme.BG_CARD,
+            activebackground=MidnightTheme.BG_CARD,
+            activeforeground=MidnightTheme.TEXT_PRIMARY,
+            selectcolor=MidnightTheme.BG_CARD_INNER,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        ).pack(anchor="w", pady=(0, self._s(5)))
+
+        budget_header = tk.Frame(card, bg=MidnightTheme.BG_CARD)
+        budget_header.pack(fill="x", pady=(0, self._s(2)))
+        tk.Label(
+            budget_header,
+            textvariable=self.var_battery_label,
+            font=("Segoe UI", 8),
+            fg=MidnightTheme.TEXT_SECONDARY,
+            bg=MidnightTheme.BG_CARD,
+        ).pack(side="left")
+
+        self.battery_spinbox = tk.Spinbox(
+            budget_header,
+            from_=MIN_BATTERY_BUDGET,
+            to=MAX_BATTERY_BUDGET,
+            width=5,
+            textvariable=self.var_battery_budget,
+            command=self._on_battery_spinbox_changed,
+            font=("Consolas", 8, "bold"),
+            fg=MidnightTheme.TEXT_PRIMARY,
+            bg=MidnightTheme.BG_CARD_INNER,
+            buttonbackground=MidnightTheme.BORDER_STRONG,
+            insertbackground=MidnightTheme.TEXT_PRIMARY,
+            highlightthickness=1,
+            highlightbackground=MidnightTheme.BORDER_STRONG,
+            bd=0,
+        )
+        self.battery_spinbox.pack(side="right")
+        self.battery_spinbox.bind("<FocusOut>", self._on_battery_spinbox_event)
+        self.battery_spinbox.bind("<Return>", self._on_battery_spinbox_event)
+
+        self.battery_scale = tk.Scale(
+            card,
+            from_=MIN_BATTERY_BUDGET,
+            to=MAX_BATTERY_BUDGET,
+            orient="horizontal",
+            showvalue=False,
+            variable=self.var_battery_budget,
+            command=self._on_battery_slider_changed,
+            bg=MidnightTheme.BG_CARD,
+            fg=MidnightTheme.TEXT_PRIMARY,
+            troughcolor=MidnightTheme.BG_CARD_INNER,
+            activebackground=MidnightTheme.ACCENT_PRIMARY,
+            highlightthickness=0,
+            bd=0,
+            sliderrelief="flat",
+        )
+        self.battery_scale.pack(fill="x", pady=(0, self._s(2)))
+
+        tk.Checkbutton(
+            card,
+            text="Unlimited Battery (ignore budget)",
+            variable=self.var_battery_unlimited,
+            command=self._on_csp_setting_changed,
+            font=("Segoe UI", 8),
+            fg=MidnightTheme.TEXT_SECONDARY,
+            bg=MidnightTheme.BG_CARD,
+            activebackground=MidnightTheme.BG_CARD,
+            activeforeground=MidnightTheme.TEXT_PRIMARY,
+            selectcolor=MidnightTheme.BG_CARD_INNER,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        ).pack(anchor="w")
+
+    # What it does : Builds the LIVE METRICS card with search and CSP status rows.
+    # Inputs       : parent - the sidebar frame.
+    # Returns      : Nothing.
+    # Steps        : 1) Create the card. 2) Add rows for algorithm, status,
+    #                CSP status, remaining battery, nodes, cost, length, time
+    #                and peak frontier. 3) Add the short status message below.
     def _build_metrics_card(self, parent: tk.Frame) -> None:
         card = self._create_sidebar_card(parent, "LIVE METRICS")
 
         self._add_metric_row(card, "Active Algorithm", self.var_metric_algorithm)
         self.metric_status_label = self._add_metric_row(card, "Status", self.var_metric_status)
+        self.metric_csp_label = self._add_metric_row(card, "CSP Status", self.var_metric_csp)
+        self._add_metric_row(card, "Remaining Battery", self.var_metric_battery)
         self._add_metric_row(card, "Nodes Explored", self.var_metric_nodes)
         self._add_metric_row(card, "Path Cost", self.var_metric_cost)
         self._add_metric_row(card, "Path Length (steps)", self.var_metric_length)
@@ -1981,6 +3011,52 @@ class AegisRouteApp:
             wraplength=self._s(290),
             justify="left",
         ).pack(anchor="w", pady=(self._s(3), 0))
+
+    # What it does : Builds the AI ADVISOR card with the Check AI Advice button
+    #                and a compact scrollable explanation log.
+    # Inputs       : parent - the sidebar frame.
+    # Returns      : Nothing.
+    # Steps        : 1) Create the card. 2) Add the Check AI Advice button.
+    #                3) Add a frame with a dark read-only tk.Text and scrollbar.
+    def _build_advisor_card(self, parent: tk.Frame) -> None:
+        card = self._create_sidebar_card(parent, "AI ADVISOR (EXPERT SYSTEM)")
+
+        advice_button = self._create_button(
+            card,
+            "Check AI Advice  [A]",
+            MidnightTheme.ACCENT_PRIMARY,
+            MidnightTheme.ACCENT_PRIMARY_HOVER,
+            MidnightTheme.TEXT_PRIMARY,
+            self.on_check_ai_advice,
+        )
+        advice_button.pack(fill="x", pady=(0, self._s(5)))
+
+        log_frame = tk.Frame(card, bg=MidnightTheme.BG_CARD_INNER)
+        log_frame.pack(fill="x")
+
+        scrollbar = ttk.Scrollbar(
+            log_frame,
+            orient="vertical",
+            style="Midnight.Vertical.TScrollbar",
+        )
+        self.advisor_text = tk.Text(
+            log_frame,
+            height=7,
+            wrap="word",
+            font=("Consolas", 8),
+            fg=MidnightTheme.TEXT_SECONDARY,
+            bg=MidnightTheme.BG_CARD_INNER,
+            insertbackground=MidnightTheme.TEXT_PRIMARY,
+            relief="flat",
+            bd=0,
+            padx=self._s(6),
+            pady=self._s(5),
+            yscrollcommand=scrollbar.set,
+            state="disabled",
+        )
+        scrollbar.configure(command=self.advisor_text.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.advisor_text.pack(side="left", fill="both", expand=True)
 
     # What it does : Adds one "title ... value" row to a metrics card.
     # Inputs       : card frame, the row title and the StringVar holding the value.
@@ -2011,12 +3087,13 @@ class AegisRouteApp:
         value_label.pack(side="right")
         return value_label
 
-    # What it does : Builds the TERRAIN BRUSH card with six mode buttons in two columns.
+    # What it does : Builds the TERRAIN BRUSH card with mode buttons and Clear Medkit.
     # Inputs       : parent - the sidebar frame.
     # Returns      : Nothing.
     # Steps        : 1) Create the card and a two-column button grid.
-    #                2) For every mode create a button that calls set_mode.
-    #                3) Remember each button so it can be highlighted later.
+    #                2) Add a button for each mode in MODE_ORDER.
+    #                3) Add a Clear Medkit button in the last slot so placing
+    #                and clearing the depot are both one click away.
     def _build_mode_card(self, parent: tk.Frame) -> None:
         card = self._create_sidebar_card(parent, "INTERACTION MODE / TERRAIN BRUSH")
 
@@ -2048,6 +3125,24 @@ class AegisRouteApp:
                 pady=(0, self._s(3)),
             )
             self._mode_buttons[mode_key] = button
+
+        clear_medkit_slot = len(MODE_ORDER)
+        clear_medkit_btn = self._create_button(
+            button_grid,
+            "Clear Medkit",
+            MidnightTheme.BTN_SECONDARY,
+            MidnightTheme.BTN_SECONDARY_HOVER,
+            MidnightTheme.TEXT_SECONDARY,
+            self.on_clear_medkit,
+            vertical_padding=3,
+        )
+        clear_medkit_btn.grid(
+            row=clear_medkit_slot // 2,
+            column=clear_medkit_slot % 2,
+            sticky="ew",
+            padx=(self._s(3), 0),
+            pady=(0, self._s(3)),
+        )
 
     # What it does : Builds the GRID CONTROLS card (maze, weighted scenario, clear
     #                walls and full reset).
@@ -2106,6 +3201,8 @@ class AegisRouteApp:
              "Start (Ambulance / Rescue)", self.var_start_pos, MidnightTheme.CELL_START),
             (MidnightTheme.CELL_GOAL, MidnightTheme.CELL_GOAL, "G",
              "Goal (Hospital)", self.var_goal_pos, MidnightTheme.CELL_GOAL),
+            (MidnightTheme.CELL_MEDKIT, MidnightTheme.CELL_MEDKIT_OUTLINE, "M",
+             "Medkit Depot (Pickup)", self.var_medkit_pos, MidnightTheme.CELL_MEDKIT),
             (MidnightTheme.CELL_WALL, MidnightTheme.BORDER_STRONG, "",
              "Fire / Collapsed Wall (Blocked)", self.var_wall_stats, MidnightTheme.TEXT_PRIMARY),
             (MidnightTheme.CELL_ROAD, MidnightTheme.BORDER_STRONG, "1",
@@ -2178,8 +3275,8 @@ class AegisRouteApp:
 
         hint_lines = [
             "Left Drag: Apply Brush  |  Right Drag: Erase to Road",
-            "Keys: [1] Fire  [2] Start  [3] Goal  [4] Road  [5] Rubble  [6] Flood",
-            "[M] Maze  [W] Weighted  [Enter] Run  [C] Clear Search",
+            "Keys: [1] Fire [2] Start [3] Goal [4] Road [5] Rubble [6] Flood [7] Medkit",
+            "[M] Maze  [W] Weighted  [A] AI Advice  [Enter] Run  [C] Clear Search",
         ]
         for line in hint_lines:
             tk.Label(
@@ -2224,12 +3321,12 @@ class AegisRouteApp:
     # Canvas Initialization & Rendering
     # ------------------------------------------------------------------
 
-    # What it does : Creates one canvas rectangle per cell plus the S and G badges.
+    # What it does : Creates one canvas rectangle per cell plus S, G and M badges.
     # Inputs       : None.
     # Returns      : Nothing (stores the canvas item ids on self).
     # Steps        : 1) Delete anything on the canvas. 2) Create a placeholder
     #                rectangle for each grid cell and remember its id.
-    #                3) Create the "S" and "G" text badges.
+    #                3) Create the "S", "G" and "M" text badges.
     def _init_canvas_items(self) -> None:
         self.canvas.delete("all")
         self._cell_rects = []
@@ -2263,6 +3360,14 @@ class AegisRouteApp:
             fill=MidnightTheme.TEXT_PRIMARY,
             font=("Segoe UI", 10, "bold"),
         )
+        self._medkit_badge_id = self.canvas.create_text(
+            0,
+            0,
+            text="M",
+            fill=MidnightTheme.TEXT_PRIMARY,
+            font=("Segoe UI", 10, "bold"),
+            state="hidden",
+        )
 
     # What it does : Sizes and positions every cell rectangle to fit the canvas.
     # Inputs       : None.
@@ -2295,12 +3400,12 @@ class AegisRouteApp:
 
         self._position_endpoint_badges()
 
-    # What it does : Centers the S and G letters over the Start and Goal cells.
+    # What it does : Centers the S, G and optional M letters over their grid cells.
     # Inputs       : None.
     # Returns      : Nothing.
-    # Steps        : 1) Pick a font size from the cell size. 2) Compute the pixel
-    #                center of the Start cell and move the S badge there.
-    #                3) Do the same for the Goal and the G badge.
+    # Steps        : 1) Pick a font size from the cell size. 2) Move and raise
+    #                the S badge and G badge. 3) If Medkit is placed, show and
+    #                center the M badge; otherwise hide it.
     def _position_endpoint_badges(self) -> None:
         font_size = max(7, min(14, int(self._cell_size * 0.48)))
         badge_font = ("Segoe UI", font_size, "bold")
@@ -2321,17 +3426,32 @@ class AegisRouteApp:
             self.canvas.itemconfigure(self._goal_badge_id, font=badge_font)
             self.canvas.tag_raise(self._goal_badge_id)
 
+        if self._medkit_badge_id is not None:
+            if self.model.medkit_pos is not None:
+                mr, mc = self.model.medkit_pos
+                mx = self._offset_x + (mc + 0.5) * self._cell_size
+                my = self._offset_y + (mr + 0.5) * self._cell_size
+                self.canvas.coords(self._medkit_badge_id, mx, my)
+                self.canvas.itemconfigure(
+                    self._medkit_badge_id, font=badge_font, state="normal"
+                )
+                self.canvas.tag_raise(self._medkit_badge_id)
+            else:
+                self.canvas.itemconfigure(self._medkit_badge_id, state="hidden")
+
     # What it does : Chooses the fill and outline color of a cell from its state.
     # Inputs       : cell - the Cell to color.
     # Returns      : A (fill color, outline color) tuple.
-    # Steps        : 1) Check states in priority order: Start, Goal, Wall, final
-    #                Path, Visited, Frontier, Rubble, Flood. 2) If none apply, use
-    #                the hover color when the mouse is over the cell, else road color.
+    # Steps        : 1) Check states in priority order: Start, Goal, Medkit, Wall,
+    #                final Path, Visited, Frontier, Rubble, Flood. 2) If none apply,
+    #                use hover color when the mouse is over the cell, else road color.
     def _cell_colors(self, cell: Cell) -> Tuple[str, str]:
         if cell.is_start:
             return (MidnightTheme.CELL_START, MidnightTheme.CELL_START)
         if cell.is_goal:
             return (MidnightTheme.CELL_GOAL, MidnightTheme.CELL_GOAL)
+        if cell.is_medkit:
+            return (MidnightTheme.CELL_MEDKIT, MidnightTheme.CELL_MEDKIT_OUTLINE)
         if cell.is_wall:
             return (MidnightTheme.CELL_WALL, MidnightTheme.CELL_WALL_OUTLINE)
         if cell.is_path:
@@ -2394,12 +3514,12 @@ class AegisRouteApp:
     # Returns      : Nothing.
     # Steps        : 1) Bind canvas resize, click, drag, hover and leave events.
     #                2) Bind the mouse wheel for sidebar scrolling.
-    #                3) Bind keys 1-6 to modes, M to maze, W to weighted
-    #                scenario, Enter to run search and C to clear search.
+    #                3) Bind keys 1-7 to modes, M to maze, W to weighted
+    #                scenario, A to AI advice, Enter to run search and C to clear.
     def _bind_events(self) -> None:
         self.canvas.bind("<Configure>", self._on_canvas_resize)
-        self.canvas.bind("<Button-1>", self._on_left_press)
-        self.canvas.bind("<B1-Motion>", self._on_left_press)
+        self.canvas.bind("<Button-1>", self._on_left_click)
+        self.canvas.bind("<B1-Motion>", self._on_left_drag)
         self.canvas.bind("<Button-3>", self._on_right_press)
         self.canvas.bind("<B3-Motion>", self._on_right_press)
         self.canvas.bind("<Motion>", self._on_mouse_move)
@@ -2412,6 +3532,8 @@ class AegisRouteApp:
         self.root.bind("M", self._on_key_generate_maze)
         self.root.bind("w", self._on_key_weighted_scenario)
         self.root.bind("W", self._on_key_weighted_scenario)
+        self.root.bind("a", self._on_key_check_advice)
+        self.root.bind("A", self._on_key_check_advice)
         self.root.bind("<Return>", self._on_key_run_search)
         self.root.bind("c", self._on_key_clear_search)
         self.root.bind("C", self._on_key_clear_search)
@@ -2444,12 +3566,25 @@ class AegisRouteApp:
     def _on_key_weighted_scenario(self, _event: tk.Event) -> None:
         self.on_generate_weighted_scenario()
 
-    # What it does : Keyboard shortcut handler for Run Search.
+    # What it does : Keyboard shortcut handler for Run Search (unless typing in Spinbox).
     # Inputs       : _event - the key event.
     # Returns      : Nothing.
-    # Steps        : 1) Call on_run_search.
-    def _on_key_run_search(self, _event: tk.Event) -> None:
+    # Steps        : 1) If focus is inside the battery spinbox, let it commit
+    #                the number without triggering a search. 2) Otherwise run search.
+    def _on_key_run_search(self, event: tk.Event) -> None:
+        if event.widget == self.battery_spinbox:
+            return
         self.on_run_search()
+
+    # What it does : Keyboard shortcut handler for Check AI Advice.
+    # Inputs       : event - the key event.
+    # Returns      : Nothing.
+    # Steps        : 1) Ignore if focus is inside the battery spinbox.
+    #                2) Call on_check_ai_advice.
+    def _on_key_check_advice(self, event: tk.Event) -> None:
+        if event.widget == self.battery_spinbox:
+            return
+        self.on_check_ai_advice()
 
     # What it does : Keyboard shortcut handler for Clear Search.
     # Inputs       : _event - the key event.
@@ -2472,14 +3607,30 @@ class AegisRouteApp:
             return (row, col)
         return None
 
-    # What it does : Applies the active brush / mode to the clicked or dragged cell.
-    # Inputs       : event - the Tk mouse event holding the pixel position.
+    # What it does : Handles a single left click on the grid canvas.
+    # Inputs       : event - the Tk mouse click event.
     # Returns      : Nothing.
-    # Steps        : 1) Convert the pixel to a cell. 2) Depending on the mode,
-    #                draw a wall, paint a terrain, or move the Start / Goal.
-    #                3) If the grid really changed, throw away old search marks
-    #                (they are now out of date) and redraw the touched cells.
-    def _on_left_press(self, event: tk.Event) -> None:
+    # Steps        : 1) Give focus to the canvas so typed spinbox edits commit.
+    #                2) Apply the active brush with is_drag=False.
+    def _on_left_click(self, event: tk.Event) -> None:
+        self.canvas.focus_set()
+        self._apply_left_brush(event, is_drag=False)
+
+    # What it does : Handles dragging with the left mouse button held down.
+    # Inputs       : event - the Tk mouse motion event.
+    # Returns      : Nothing.
+    # Steps        : 1) Apply the active brush with is_drag=True.
+    def _on_left_drag(self, event: tk.Event) -> None:
+        self._apply_left_brush(event, is_drag=True)
+
+    # What it does : Applies the active brush / mode to the clicked or dragged cell.
+    # Inputs       : event - the Tk mouse event; is_drag - True while dragging.
+    # Returns      : Nothing.
+    # Steps        : 1) Convert the pixel to a cell. 2) Apply wall, terrain,
+    #                Start, Goal, or Medkit (toggling on click, moving on drag).
+    #                3) If the grid changed, discard stale search marks, redraw
+    #                touched cells and refresh AI advice.
+    def _apply_left_brush(self, event: tk.Event, is_drag: bool) -> None:
         coords = self._pixel_to_cell(event.x, event.y)
         if coords is None:
             return
@@ -2499,6 +3650,12 @@ class AegisRouteApp:
         elif self.active_mode == MODE_GOAL:
             previous_position = self.model.goal_pos
             changed = self.model.set_goal(r, c)
+        elif self.active_mode == MODE_MEDKIT:
+            previous_position = self.model.medkit_pos
+            if is_drag:
+                changed = self.model.set_medkit(r, c)
+            else:
+                changed = self.model.toggle_medkit(r, c)
 
         if changed:
             self._discard_stale_search()
@@ -2507,6 +3664,7 @@ class AegisRouteApp:
                 self._redraw_cell(previous_position[0], previous_position[1])
             self._position_endpoint_badges()
             self._update_status_labels()
+            self.on_check_ai_advice()
 
         self._update_footer_cursor(coords)
 
@@ -2514,7 +3672,8 @@ class AegisRouteApp:
     # Inputs       : event - the Tk mouse event holding the pixel position.
     # Returns      : Nothing.
     # Steps        : 1) Convert the pixel to a cell. 2) Erase it in the model.
-    #                3) If it changed, discard stale search marks and redraw it.
+    #                3) If it changed, discard stale search marks, update badges,
+    #                redraw it and refresh AI advice.
     def _on_right_press(self, event: tk.Event) -> None:
         coords = self._pixel_to_cell(event.x, event.y)
         if coords is None:
@@ -2525,7 +3684,9 @@ class AegisRouteApp:
         if self.model.erase_cell(r, c):
             self._discard_stale_search()
             self._redraw_cell(r, c)
+            self._position_endpoint_badges()
             self._update_status_labels()
+            self.on_check_ai_advice()
         self._update_footer_cursor(coords)
 
     # What it does : Tracks the mouse so the hovered cell is highlighted.
@@ -2593,10 +3754,11 @@ class AegisRouteApp:
     # What it does : Reacts to a dropdown choice and gives keyboard focus back to the canvas.
     # Inputs       : _event - the Tk combobox event (not used).
     # Returns      : Nothing.
-    # Steps        : 1) Update the heuristic dropdown state. 2) Move focus to the
-    #                canvas so keyboard shortcuts keep working.
+    # Steps        : 1) Update the heuristic dropdown state. 2) Refresh AI advice.
+    #                3) Move focus to the canvas so keyboard shortcuts keep working.
     def _on_algorithm_changed(self, _event: tk.Event) -> None:
         self._update_heuristic_state()
+        self.on_check_ai_advice()
         self.canvas.focus_set()
 
     # What it does : Updates the speed label when the slider moves.
@@ -2607,13 +3769,82 @@ class AegisRouteApp:
         speed_level = self.var_speed.get()
         self.var_speed_label.set(f"Speed: {SPEED_NAMES[speed_level]}")
 
-    # What it does : Runs the chosen search and starts its animation.
-    # Inputs       : None (reads dropdowns, checkbox and slider).
+    # What it does : Returns the active battery budget, or None when set to Unlimited.
+    # Inputs       : None (reads var_battery_unlimited and var_battery_budget).
+    # Returns      : Float battery limit, or None if unlimited.
+    # Steps        : 1) Return None if Unlimited is checked. 2) Read the numeric
+    #                budget safely and clamp it to [MIN_BATTERY_BUDGET, MAX_BATTERY_BUDGET].
+    def _get_effective_battery_budget(self) -> Optional[float]:
+        if self.var_battery_unlimited.get():
+            return None
+        try:
+            raw_budget = int(self.var_battery_budget.get())
+        except Exception:
+            raw_budget = DEFAULT_BATTERY_BUDGET
+        clamped = max(MIN_BATTERY_BUDGET, min(MAX_BATTERY_BUDGET, raw_budget))
+        if clamped != raw_budget:
+            self.var_battery_budget.set(clamped)
+        return float(clamped)
+
+    # What it does : Enables or disables the battery slider/spinbox and updates its label.
+    # Inputs       : None.
+    # Returns      : Nothing.
+    # Steps        : 1) Check if Unlimited Battery is enabled. 2) Update the label
+    #                text and disable or enable the slider and spinbox accordingly.
+    def _update_battery_controls_state(self) -> None:
+        if self.var_battery_unlimited.get():
+            self.var_battery_label.set("Battery Budget: Unlimited")
+            widget_state = "disabled"
+        else:
+            budget = self._get_effective_battery_budget()
+            self.var_battery_label.set(f"Battery Budget: {int(budget)}")
+            widget_state = "normal"
+
+        if self.battery_scale is not None:
+            self.battery_scale.configure(state=widget_state)
+        if self.battery_spinbox is not None:
+            self.battery_spinbox.configure(state=widget_state)
+
+    # What it does : Reacts when the Battery Budget slider moves.
+    # Inputs       : _value - slider value text (unused).
+    # Returns      : Nothing.
+    # Steps        : 1) Delegate to _on_csp_setting_changed.
+    def _on_battery_slider_changed(self, _value: str) -> None:
+        self._on_csp_setting_changed()
+
+    # What it does : Reacts when the Battery Budget spinbox arrows are clicked.
+    # Inputs       : None.
+    # Returns      : Nothing.
+    # Steps        : 1) Delegate to _on_csp_setting_changed.
+    def _on_battery_spinbox_changed(self) -> None:
+        self._on_csp_setting_changed()
+
+    # What it does : Commits a manually typed Battery Budget and refreshes CSP state.
+    # Inputs       : _event - FocusOut or Return key event.
+    # Returns      : Nothing.
+    # Steps        : 1) Refresh CSP settings and return focus to canvas.
+    def _on_battery_spinbox_event(self, _event: tk.Event) -> None:
+        self._on_csp_setting_changed()
+        self.canvas.focus_set()
+
+    # What it does : Updates CSP controls, clears stale search marks and updates AI advice.
+    # Inputs       : None.
+    # Returns      : Nothing.
+    # Steps        : 1) Update battery control label and enabled states.
+    #                2) Discard any displayed search that no longer matches.
+    #                3) Refresh the AI Advisor log.
+    def _on_csp_setting_changed(self) -> None:
+        self._update_battery_controls_state()
+        self._discard_stale_search()
+        self.on_check_ai_advice()
+
+    # What it does : Runs the chosen search through CSPValidator and animates the result.
+    # Inputs       : None (reads search and CSP controls).
     # Returns      : Nothing.
     # Steps        : 1) Cancel any running animation and clear old search marks.
-    #                2) Read the algorithm, heuristic and diagonal choices.
-    #                3) Run the SearchEngine (this is quick, only drawing is slow).
-    #                4) Show "Searching..." in the metrics panel and start animating.
+    #                2) Read algorithm, heuristic, diagonal, safe buffer and battery.
+    #                3) Run CSPValidator.validate(...) for single or two-leg routing.
+    #                4) Save the CSPResult, show Searching status and start animation.
     def on_run_search(self) -> None:
         self._clear_search_display()
         self._redraw_all_cells()
@@ -2621,67 +3852,127 @@ class AegisRouteApp:
         algorithm = self.var_algorithm.get()
         heuristic_name = self.var_heuristic.get()
         allow_diagonal = self.var_allow_diagonal.get()
+        safe_buffer = self.var_safe_buffer.get()
+        battery_budget = self._get_effective_battery_budget()
 
-        result = self.search_engine.run(
+        csp_result = self.csp_validator.validate(
             algorithm,
             heuristic_name=heuristic_name,
             allow_diagonal=allow_diagonal,
             max_depth=DEFAULT_IDS_MAX_DEPTH,
+            battery_budget=battery_budget,
+            safe_buffer=safe_buffer,
         )
 
+        self._last_csp_result = csp_result
         self._search_marks_visible = True
         self._show_running_metrics(algorithm, heuristic_name, allow_diagonal)
-        self._start_animation(result)
+        self._start_animation(csp_result.search_result)
 
-    # What it does : Removes the search drawing but keeps walls, terrain, Start and Goal.
+    # What it does : Evaluates the Expert System rules and writes the log box.
+    # Inputs       : None.
+    # Returns      : Nothing (updates the AI Advisor text widget).
+    # Steps        : 1) Read current algorithm, heuristic, diagonal, buffer and
+    #                battery settings plus any active CSPResult. 2) Call
+    #                expert_system.evaluate(...). 3) Write the formatted report
+    #                into the read-only advisor_text widget.
+    def on_check_ai_advice(self) -> None:
+        advice = self.expert_system.evaluate(
+            self.model,
+            selected_algorithm=self.var_algorithm.get(),
+            heuristic_name=self.var_heuristic.get(),
+            allow_diagonal=self.var_allow_diagonal.get(),
+            safe_buffer=self.var_safe_buffer.get(),
+            battery_budget=self._get_effective_battery_budget(),
+            csp_result=self._last_csp_result,
+        )
+        self._set_advisor_text(advice.formatted_report)
+
+    # What it does : Replaces the text inside the AI Advisor log widget safely.
+    # Inputs       : report_text - multi-line explanation string.
+    # Returns      : Nothing.
+    # Steps        : 1) Do nothing if widget is not built yet. 2) Enable editing,
+    #                replace all text, scroll to top and lock the widget again.
+    def _set_advisor_text(self, report_text: str) -> None:
+        if self.advisor_text is None:
+            return
+        self.advisor_text.configure(state="normal")
+        self.advisor_text.delete("1.0", tk.END)
+        self.advisor_text.insert("1.0", report_text)
+        self.advisor_text.see("1.0")
+        self.advisor_text.configure(state="disabled")
+
+    # What it does : Removes the Medkit Depot from the grid and refreshes the UI.
     # Inputs       : None.
     # Returns      : Nothing.
-    # Steps        : 1) Cancel any animation. 2) Clear marks, reset the metrics
-    #                panel. 3) Redraw all cells.
+    # Steps        : 1) Remember old medkit position. 2) Clear it in the model.
+    #                3) If removed, clear stale search, redraw cell, update
+    #                badges/legend and refresh AI advice.
+    def on_clear_medkit(self) -> None:
+        old_pos = self.model.medkit_pos
+        if self.model.clear_medkit():
+            self._discard_stale_search()
+            if old_pos is not None:
+                self._redraw_cell(old_pos[0], old_pos[1])
+            self._position_endpoint_badges()
+            self._update_status_labels()
+            self.on_check_ai_advice()
+
+    # What it does : Removes the search drawing but keeps walls, terrain, endpoints and Medkit.
+    # Inputs       : None.
+    # Returns      : Nothing.
+    # Steps        : 1) Cancel any animation. 2) Clear marks, reset metrics
+    #                and refresh AI advice. 3) Redraw all cells.
     def on_clear_search(self) -> None:
         self._clear_search_display()
         self._redraw_all_cells()
+        self.on_check_ai_advice()
 
     # What it does : Generates a maze, replacing walls and terrain.
     # Inputs       : None.
     # Returns      : Nothing.
     # Steps        : 1) Cancel any animation and clear search marks.
-    #                2) Ask the maze generator to carve a maze. 3) Refresh the UI.
+    #                2) Ask the maze generator to carve a maze. 3) Refresh UI and advice.
     def on_generate_maze(self) -> None:
         self._clear_search_display()
         self.maze_generator.generate_recursive_backtracking(self.model)
         self._refresh_all()
+        self.on_check_ai_advice()
 
     # What it does : Scatters rubble / flood terrain (and a flood barrier) for quick tests.
     # Inputs       : None.
     # Returns      : Nothing.
     # Steps        : 1) Cancel any animation and clear search marks.
-    #                2) Ask the scenario generator to paint terrain. 3) Refresh the UI.
+    #                2) Ask the scenario generator to paint terrain. 3) Refresh UI and advice.
     def on_generate_weighted_scenario(self) -> None:
         self._clear_search_display()
         self.scenario_generator.generate(self.model)
         self._refresh_all()
+        self.on_check_ai_advice()
 
-    # What it does : Removes all walls but keeps terrain, Start and Goal.
+    # What it does : Removes all walls but keeps terrain, Start, Goal and Medkit.
     # Inputs       : None.
     # Returns      : Nothing.
     # Steps        : 1) Cancel any animation and clear search marks.
-    #                2) Clear walls in the model. 3) Refresh the UI.
+    #                2) Clear walls in the model. 3) Refresh UI and advice.
     def on_clear_walls(self) -> None:
         self._clear_search_display()
         self.model.clear_walls()
         self._refresh_all()
+        self.on_check_ai_advice()
 
-    # What it does : Resets everything: walls, terrain, search and endpoints.
+    # What it does : Resets everything: walls, terrain, Medkit, search and endpoints.
     # Inputs       : None.
     # Returns      : Nothing.
     # Steps        : 1) Cancel any animation and clear search marks.
-    #                2) Fully reset the model. 3) Go back to wall mode and refresh.
+    #                2) Fully reset the model. 3) Return to wall mode, refresh
+    #                the grid and update AI advice.
     def on_full_reset(self) -> None:
         self._clear_search_display()
         self.model.full_reset()
         self.set_mode(MODE_WALL)
         self._refresh_all()
+        self.on_check_ai_advice()
 
     # What it does : Stops the window safely, cancelling any pending animation tick.
     # Inputs       : None.
@@ -2707,10 +3998,11 @@ class AegisRouteApp:
     #                resets the metrics panel (it does not redraw the canvas).
     # Inputs       : None.
     # Returns      : Nothing.
-    # Steps        : 1) Cancel the animation. 2) Reset search state on all cells.
-    #                3) Reset the metrics panel. 4) Remember no search is shown.
+    # Steps        : 1) Cancel the animation. 2) Clear saved CSPResult.
+    #                3) Reset search state on all cells and reset metrics.
     def _clear_search_display(self) -> None:
         self._cancel_animation()
+        self._last_csp_result = None
         self.model.reset_search_state()
         self._reset_metrics_panel()
         self._search_marks_visible = False
@@ -2826,14 +4118,17 @@ class AegisRouteApp:
         self._redraw_all_cells()
         self._finish_animation(result)
 
-    # What it does : Ends the animation and shows the final metrics.
+    # What it does : Ends the animation, shows final metrics and refreshes AI advice.
     # Inputs       : result - the finished SearchResult.
     # Returns      : Nothing.
-    # Steps        : 1) Forget the animation state. 2) Fill the metrics panel.
+    # Steps        : 1) Forget the animation state. 2) Fill the metrics panel
+    #                including CSP Status and Remaining Battery. 3) Automatically
+    #                run the Expert System to update the AI Advisor log.
     def _finish_animation(self, result: SearchResult) -> None:
         self._animation_job = None
         self._animation_result = None
-        self._show_final_metrics(result)
+        self._show_final_metrics(result, self._last_csp_result)
+        self.on_check_ai_advice()
 
     # ------------------------------------------------------------------
     # Live Metrics Panel
@@ -2871,14 +4166,30 @@ class AegisRouteApp:
         if self.metric_status_label is not None:
             self.metric_status_label.configure(fg=color)
 
+    # What it does : Sets the CSP Status text and color in the metrics panel.
+    # Inputs       : csp_text ("PASS", "FAIL", or "Idle") and color.
+    # Returns      : Nothing.
+    # Steps        : 1) Set var_metric_csp. 2) Recolor metric_csp_label.
+    def _set_csp_text(self, csp_text: str, color: str) -> None:
+        self.var_metric_csp.set(csp_text)
+        if self.metric_csp_label is not None:
+            self.metric_csp_label.configure(fg=color)
+
     # What it does : Puts the metrics panel into its empty "Idle" state.
     # Inputs       : None.
     # Returns      : Nothing.
-    # Steps        : 1) Set every metric to "--" and the status to Idle.
-    #                2) Clear the short status message.
+    # Steps        : 1) Set metrics to "--", Status and CSP Status to Idle.
+    #                2) Set Remaining Battery to current budget or Unlimited.
+    #                3) Set the short status message.
     def _reset_metrics_panel(self) -> None:
         self.var_metric_algorithm.set("--")
         self._set_status_text("Idle", MidnightTheme.TEXT_MUTED)
+        self._set_csp_text("Idle", MidnightTheme.TEXT_MUTED)
+        budget = self._get_effective_battery_budget()
+        if budget is None:
+            self.var_metric_battery.set("Unlimited")
+        else:
+            self.var_metric_battery.set(self._format_cost(budget))
         self.var_metric_nodes.set("--")
         self.var_metric_cost.set("--")
         self.var_metric_length.set("--")
@@ -2889,8 +4200,8 @@ class AegisRouteApp:
     # What it does : Shows a "Searching..." state while the animation runs.
     # Inputs       : algorithm, heuristic_name and allow_diagonal.
     # Returns      : Nothing.
-    # Steps        : 1) Show the active algorithm name. 2) Show Searching status.
-    #                3) Start the live Nodes Explored counter at 0.
+    # Steps        : 1) Show the active algorithm name. 2) Show Searching status
+    #                and Checking CSP status. 3) Start Nodes Explored at 0.
     def _show_running_metrics(
         self, algorithm: str, heuristic_name: str, allow_diagonal: bool
     ) -> None:
@@ -2898,6 +4209,8 @@ class AegisRouteApp:
             self._describe_algorithm(algorithm, heuristic_name, allow_diagonal)
         )
         self._set_status_text("Searching...", MidnightTheme.ACCENT_CYAN)
+        self._set_csp_text("Checking...", MidnightTheme.ACCENT_CYAN)
+        self.var_metric_battery.set("--")
         self.var_metric_nodes.set("0")
         self.var_metric_cost.set("--")
         self.var_metric_length.set("--")
@@ -2905,14 +4218,15 @@ class AegisRouteApp:
         self.var_metric_frontier.set("--")
         self.var_status_message.set("Animating the search...")
 
-    # What it does : Fills the metrics panel with the final numbers of a search.
-    # Inputs       : result - the finished SearchResult.
+    # What it does : Fills the metrics panel with the final search and CSP numbers.
+    # Inputs       : result - finished SearchResult; csp_result - optional CSPResult.
     # Returns      : Nothing.
-    # Steps        : 1) Pick a status color (green found, red no path, amber cutoff).
-    #                2) Show nodes explored, time and peak frontier.
-    #                3) Show path cost and length only when a path was found.
-    #                4) Show the short status message.
-    def _show_final_metrics(self, result: SearchResult) -> None:
+    # Steps        : 1) Color and set Search Status. 2) Show nodes explored, time
+    #                and peak frontier. 3) Show cost and length when path found.
+    #                4) Show CSP Status (PASS / FAIL) and Remaining Battery.
+    def _show_final_metrics(
+        self, result: SearchResult, csp_result: Optional[CSPResult] = None
+    ) -> None:
         if result.status == STATUS_FOUND:
             status_color = MidnightTheme.STATUS_GOOD
         elif result.status == STATUS_CUTOFF:
@@ -2931,7 +4245,32 @@ class AegisRouteApp:
         else:
             self.var_metric_cost.set("--")
             self.var_metric_length.set("--")
-        self.var_status_message.set(result.status_message)
+
+        if csp_result is not None:
+            if csp_result.is_valid:
+                self._set_csp_text(CSP_STATUS_PASS, MidnightTheme.STATUS_GOOD)
+            else:
+                self._set_csp_text(CSP_STATUS_FAIL, MidnightTheme.STATUS_BAD)
+
+            if csp_result.battery_unlimited:
+                self.var_metric_battery.set("Unlimited")
+            elif result.found:
+                rem = csp_result.remaining_battery
+                if rem < -1e-9:
+                    shortage = -rem
+                    self.var_metric_battery.set(
+                        f"-{self._format_cost(shortage)} (Short)"
+                    )
+                else:
+                    self.var_metric_battery.set(
+                        f"{self._format_cost(rem)} / {self._format_cost(csp_result.battery_budget)}"
+                    )
+            else:
+                self.var_metric_battery.set(self._format_cost(csp_result.battery_budget))
+
+            self.var_status_message.set(csp_result.summary)
+        else:
+            self.var_status_message.set(result.status_message)
 
     # What it does : Highlights the active mode button and dims the others.
     # Inputs       : None.
@@ -2943,6 +4282,7 @@ class AegisRouteApp:
             MODE_WALL: MidnightTheme.ACCENT_PRIMARY,
             MODE_START: MidnightTheme.CELL_START,
             MODE_GOAL: MidnightTheme.CELL_GOAL,
+            MODE_MEDKIT: MidnightTheme.CELL_MEDKIT,
             MODE_ROAD: MidnightTheme.BORDER_STRONG,
             MODE_RUBBLE: MidnightTheme.CELL_RUBBLE,
             MODE_FLOOD: MidnightTheme.CELL_FLOOD,
@@ -2963,8 +4303,8 @@ class AegisRouteApp:
     # What it does : Refreshes the legend numbers (positions and cell counts).
     # Inputs       : None.
     # Returns      : Nothing.
-    # Steps        : 1) Read Start/Goal positions. 2) Count walls and each terrain.
-    #                3) Format and store them in the legend variables.
+    # Steps        : 1) Read Start, Goal and Medkit positions. 2) Count walls
+    #                and each terrain. 3) Store them in the legend variables.
     def _update_status_labels(self) -> None:
         sr, sc = self.model.start_pos
         gr, gc = self.model.goal_pos
@@ -2974,6 +4314,11 @@ class AegisRouteApp:
 
         self.var_start_pos.set(f"({sr}, {sc})")
         self.var_goal_pos.set(f"({gr}, {gc})")
+        if self.model.medkit_pos is not None:
+            mr, mc = self.model.medkit_pos
+            self.var_medkit_pos.set(f"({mr}, {mc})")
+        else:
+            self.var_medkit_pos.set("None")
         self.var_wall_stats.set(f"{walls} ({density_pct:.1f}%)")
         self.var_road_stats.set(f"{self.model.count_terrain(TERRAIN_ROAD)} cells")
         self.var_rubble_stats.set(f"{self.model.count_terrain(TERRAIN_RUBBLE)} cells")
@@ -2983,7 +4328,7 @@ class AegisRouteApp:
     # Inputs       : coords - (row, col) or None when the mouse is outside the grid.
     # Returns      : Nothing.
     # Steps        : 1) If no cell, show "Outside Grid". 2) Otherwise describe the
-    #                cell (Start, Goal, Wall, or terrain with its cost).
+    #                cell (Start, Goal, Medkit, Wall, or terrain with its cost).
     #                3) Put the text in the footer variable.
     def _update_footer_cursor(self, coords: Optional[Tuple[int, int]]) -> None:
         if coords is None:
@@ -3001,6 +4346,8 @@ class AegisRouteApp:
             cell_desc = "Start (Ambulance / Rescue)"
         elif cell.is_goal:
             cell_desc = "Goal (Hospital)"
+        elif cell.is_medkit:
+            cell_desc = f"Medkit Depot (Pickup, {TERRAIN_LABELS[cell.terrain]} Cost: {cell.cost})"
         elif cell.is_wall:
             cell_desc = "Fire / Collapsed Wall (Blocked)"
         else:
@@ -3010,7 +4357,7 @@ class AegisRouteApp:
 
 
 # ==============================================================================
-# 6. ENTRY POINT
+# 8. ENTRY POINT
 # ==============================================================================
 
 
@@ -3026,7 +4373,7 @@ def _enable_windows_dpi_awareness() -> None:
         pass
 
 
-# What it does : Starts the AegisRoute AI Phase 2 application.
+# What it does : Starts the AegisRoute AI Phase 3 application.
 # Inputs       : None.
 # Returns      : Nothing (runs until the window is closed).
 # Steps        : 1) Enable DPI awareness. 2) Create the Tk root window.
